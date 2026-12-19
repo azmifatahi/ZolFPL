@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { demoDataset, demoSquad } from '../src/domain/demo';
 import { assignArmband, availability, buildLineup, chipWindows, estimate, makePlan, pricePressure, squadLineup, transferHit } from '../src/domain/analysis';
-import { cost, deadlineRound, defaultRules, findPlayer, validateSquad, type Player } from '../src/domain/model';
+import { cost, deadlineRound, defaultRules, findPlayer, validateSquad, visibleRound, type Player } from '../src/domain/model';
 import { scheduleItems } from '../src/services/reminders';
 import { defaults, emptyWorkspace } from '../src/services/storage';
 import { prepareLocalDraft, saveDraft } from '../src/services/workspace';
@@ -17,6 +17,11 @@ test('deadline is selected by future timestamp without changing the input zone',
   assert.equal(round?.id, 26);
   assert.equal(deadlineRound(demo, Date.parse(round!.deadline))?.id, 27);
   assert.equal(deadlineRound(demo, today + 365 * 86400000), null);
+  const moved = { ...demo, rounds: demo.rounds.map(r => r.id === 26 ? { ...r, deadline: new Date(Date.parse(demo.rounds.find(item => item.id === 27)!.deadline) + 60_000).toISOString() } : r) };
+  assert.equal(deadlineRound(moved, today)?.id, 27);
+  const playing = { ...demo, mode: 'live' as const, matches: demo.matches.map((m, i) => i === 0 ? { ...m, started: true, finished: false } : m) };
+  assert.equal(visibleRound(playing, today)?.id, playing.matches[0].round);
+  assert.equal(deadlineRound(playing, today)?.id, 26);
 });
 
 test('squad constrains budget, duplicates, position quotas and club quota', () => {

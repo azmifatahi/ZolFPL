@@ -1,3 +1,4 @@
+import { App } from '@capacitor/app';
 import { Bell, BellRing, ChevronDown, Cloud, CloudDownload, Copy, Database, Download, ExternalLink, Github, Globe2, KeyRound, LockKeyhole, Moon, RefreshCw, Settings2, ShieldCheck, Sparkles, Sun, Unplug } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { cost, gameweek, validateSquad, type Dataset, type Round, type Squad } from '../domain/model';
@@ -22,7 +23,11 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, work
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [exact, setExact] = useState<boolean | null>(null);
   useEffect(() => {
-    if (isAndroid && prefs.reminders) void exactReminderStatus().then(setExact).catch(() => setExact(false));
+    if (!isAndroid || !prefs.reminders) return;
+    const refresh = () => void exactReminderStatus().then(setExact).catch(() => setExact(false));
+    refresh();
+    const listener = App.addListener('appStateChange', ({ isActive }) => { if (isActive) refresh(); });
+    return () => { void listener.then(handle => handle.remove()).catch(() => {}); };
   }, [prefs.reminders]);
   const [updatesOpen, setUpdatesOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -115,7 +120,7 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, work
           <label className="field">{t('الجولة المنشورة', 'Published gameweek')}<select value={gw} onChange={e => setGw(Number(e.target.value))}>{data.rounds.map(r => <option key={r.id} value={r.id}>{gameweek(r.id, lang)}</option>)}</select></label></div>
         <p className="help-text">{t('الرقم موجود في رابط صفحة نقاط فريقك. نحفظ الاختيارات المنشورة كمرجع مقارنة محلي، والميزانية تقديرية.', 'Find the ID in your FPL points-page URL. Published picks become a local comparison reference; the budget is an estimate.')}</p>
         {importError && <p className="ink-error" role="alert">{importError}</p>}
-        <div className="dialog-actions"><Button type="submit" disabled={importing || data.mode !== 'live'}><Database size={17} />{importing ? t('بنستورد…', 'Importing…') : t('استورد الاختيارات', 'Import picks')}</Button></div>
+        <div className="dialog-actions"><Button type="submit" disabled={importing || data.mode !== 'live' || !workspaceReady}><Database size={17} />{importing ? t('بنستورد…', 'Importing…') : t('استورد الاختيارات', 'Import picks')}</Button></div>
       </form>
     </Dialog>}
     {updatesOpen && update.release && <Dialog title={t('إصدار جديد من ZolFPL', 'A new ZolFPL release')} subtitle={`v${update.release.version} · ${(update.release.size / (1024 * 1024)).toFixed(1)} MB`} close={() => setUpdatesOpen(false)}>

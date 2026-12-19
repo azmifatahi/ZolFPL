@@ -42,12 +42,16 @@ export const matchStatus = (m: Match) => m.finished ? 'finished' : m.started ? '
 export const matchSort = (a: Match, b: Match) => (a.kickoff ?? 'z').localeCompare(b.kickoff ?? 'z') || a.id - b.id;
 
 export function deadlineRound(data: Dataset, now = Date.now()) {
-  return data.rounds.find(r => r.next && Date.parse(r.deadline) > now)
-    ?? data.rounds.find(r => !r.finished && Date.parse(r.deadline) > now)
-    ?? null;
+  let next: Round | null = null, earliest = Infinity;
+  for (const round of data.rounds) {
+    const deadline = Date.parse(round.deadline);
+    if (!round.finished && deadline > now && deadline < earliest) { next = round; earliest = deadline; }
+  }
+  return next;
 }
 export function visibleRound(data: Dataset, now = Date.now()) {
-  return deadlineRound(data, now) ?? data.rounds.find(r => r.current) ?? data.rounds.at(-1) ?? null;
+  const live = data.mode === 'live' ? data.matches.find(m => matchStatus(m) === 'live') : undefined;
+  return (live && data.rounds.find(r => r.id === live.round)) || deadlineRound(data, now) || data.rounds.find(r => r.current) || data.rounds.at(-1) || null;
 }
 export function cost(squad: Squad, players: Player[]) {
   const ids = new Set(squad.ids);

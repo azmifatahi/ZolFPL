@@ -43,7 +43,7 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
   const workspaceSeason = data.mode === 'offline' ? Object.keys(all).filter(season => /^20\d{2}$/.test(season)).sort().at(-1) ?? 'offline' : data.season;
   const work = currentWorkspace(all, workspaceSeason);
   const next = deadlineRound(data, clock), round = visibleRound(data, clock);
-  const number = round?.id ?? 1;
+  const number = next?.id ?? round?.id ?? 1;
   const [peek, setPeek] = useState<number | null>(null);
   const modalPlayer = peek == null ? undefined : findPlayer(data, peek);
   const [toast, setToast] = useState<{ text: string; tone: 'success' | 'warn' } | null>(null);
@@ -118,7 +118,7 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
     {route === 'matches' && <Matches data={data} round={round} loading={refreshing} refresh={() => void refresh(true)} />}
     {storageStatus === 'ready' && (route === 'squad' || route === 'drafts') && <SquadScreen key={`${route}:${workspaceSeason}`} data={data} round={number} work={work} update={updateWork} notify={notify} draftsMode={route === 'drafts'} />}
     {route === 'players' && <Players key={data.season} data={data} round={round?.id} draftCount={draftCount} onPlayer={setPeek} />}
-    {storageStatus === 'ready' && route === 'assistant' && <Assistant key={workspaceSeason} data={data} round={round} squad={work.working} rules={rules} setRules={setRules} approve={approve} onPlayer={setPeek} prepared={!!prepId && prepId === work.prepared} />}
+    {storageStatus === 'ready' && route === 'assistant' && <Assistant key={workspaceSeason} data={data} round={next} squad={work.working} rules={rules} setRules={setRules} approve={approve} onPlayer={setPeek} prepared={!!prepId && prepId === work.prepared} />}
     {route === 'settings' && <Settings data={data} round={round} prefs={prefs} setPrefs={setPrefs} squad={work.working} workspaces={all} workspaceReady={storageStatus === 'ready'} onSync={merge} onImport={importSquad} update={updates} notify={notify} />}
     {modalPlayer && <PlayerDialog data={data} p={modalPlayer} round={round?.id} close={() => setPeek(null)} />}
     {toast && <Toast message={toast.text} tone={toast.tone} onDismiss={() => setToast(null)} />}
