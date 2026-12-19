@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { App as NativeApp } from '@capacitor/app';
 import { api } from './api';
 import { installedVersion, isAndroid, nativeTools, openExternal } from './platform';
 
@@ -38,8 +39,30 @@ export function useUpdates() {
     finally { busy.current = false; }
   }, []);
   useEffect(() => {
-    const timer = window.setTimeout(() => void check(), 3000);
-    return () => window.clearTimeout(timer);
+    // A one-shot startup check misses releases published while the app stays installed.
+    // Recheck periodically and whenever Android returns to the foreground; keep a
+    // quiet cooldown so rapid focus/visibility events cannot hammer GitHub.
+    const timer = window.setTimeout(() => void check(), 1200);
+    const periodic = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void check();
+    }, 6 * 60 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastCheck.current >= 15 * 60 * 1000) void check();
+    };
+    const onOnline = () => { if (document.visibilityState === 'visible') void check(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    let handle: { remove: () => Promise<void> } | undefined;
+    void NativeApp.addListener('appStateChange', ({ isActive }) => {
+      if (isActive && Date.now() - lastCheck.current >= 15 * 60 * 1000) void check();
+    }).then(value => { handle = value; }).catch(() => {});
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(periodic);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+      void handle?.remove();
+    };
   }, [check]);
   const install = async () => {
     if (!release || !isRelease(release) || downloading.current) return;
