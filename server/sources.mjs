@@ -42,10 +42,12 @@ export function cachedSources(fetcher = fetch, clock = Date.now, timeoutFor = op
       slot = { time: 0, retry: 0, failed: false };
       slots.set(key, slot);
     }
-    if (!slot.failed && slot.time && now - slot.time < ttl) return { payload: slot.payload, time: slot.time, stale: false };
+    // Negative entry lookups must not hide newly published picks around a deadline.
+    const freshFor = typeof ttl === 'function' ? ttl(slot.payload) : ttl;
+    if (!slot.failed && slot.time && now - slot.time < freshFor) return { payload: slot.payload, time: slot.time, stale: false };
     const old = () => {
       if (slot.time && clock() - slot.time < staleFor) return { payload: slot.payload, time: slot.time, stale: true };
-      throw Object.assign(new Error('Source unavailable', { cause: slot.error }), { wait: Math.max(0, slot.retry - clock()) });
+      throw Object.assign(new Error('Source unavailable', { cause: slot.error }), { wait: Math.max(0, slot.retry - clock()), upstreamStatus: slot.error?.upstreamStatus });
     };
     if (slot.pending) return slot.pending;
     if (now < slot.retry) return old();
@@ -71,6 +73,7 @@ export function cachedSources(fetcher = fetch, clock = Date.now, timeoutFor = op
           await response.body?.cancel();
           const error = new Error(`Upstream HTTP ${response.status}`);
           error.wait = Math.min(86_400_000, Math.max(cooldown, Number.isFinite(supplied) ? supplied : 0));
+          error.upstreamStatus = response.status;
           error.global = response.status === 429 || response.status === 403;
           throw error;
         }
@@ -97,12 +100,12 @@ const versionCode = version => {
 
 export function createSources({ fetcher, config }) {
   const get = cachedSources(fetcher);
-  let upstreamHoldUntil = 0;
+  let upstreamHoldUntil = 0, upstreamHoldStatus = 0;
   let entryStarts = [];
   // Aggregate limits prevent many distinct entry IDs from bypassing a provider cooldown.
   const fpl = (key, ttl, path, convert, stale) => get(key, ttl, async read => {
     const now = Date.now();
-    if (now < upstreamHoldUntil) throw Object.assign(new Error('FPL cooldown'), { wait: upstreamHoldUntil - now });
+    if (now < upstreamHoldUntil) throw Object.assign(new Error('FPL cooldown'), { wait: upstreamHoldUntil - now, upstreamStatus: upstreamHoldStatus });
     const entry = key.startsWith('entry:');
     if (entry) {
       entryStarts = entryStarts.filter(at => now - at < 60_000);
@@ -111,7 +114,9 @@ export function createSources({ fetcher, config }) {
     }
     try { return convert(await read(`${FPL}${path}`, { allow404: entry })); }
     catch (e) {
-      if (e.global) upstreamHoldUntil = Math.max(upstreamHoldUntil, Date.now() + e.wait);
+      if (e.global && Date.now() + e.wait > upstreamHoldUntil) {
+        upstreamHoldUntil = Date.now() + e.wait; upstreamHoldStatus = e.upstreamStatus;
+      }
       throw e;
     }
   }, stale);
@@ -180,10 +185,10 @@ export function createSources({ fetcher, config }) {
     async entry(id, round) {
       if (config.FPL_DEMO_ONLY === '1') throw new Error('Public feed disabled');
       if (!ints(id, 1, 99999999) || !ints(round, 1, 38)) throw new TypeError('Invalid entry or round');
-      const { payload } = await fpl(`entry:${id}:${round}`, 600_000, `entry/${id}/event/${round}/picks/`, raw => {
+      const { payload } = await fpl(`entry:${id}:${round}`, picks => picks === null ? 45_000 : 600_000, `entry/${id}/event/${round}/picks/`, raw => {
         if (!raw) return null;
-        if (!Array.isArray(raw.picks)) throw new Error('Invalid picks');
-        return { picks: raw.picks.slice(0, 15).map(p => ({ element: p.element, position: p.position, captain: !!p.is_captain, vice: !!p.is_vice_captain })),
+        if (!Array.isArray(raw.picks) || raw.picks.length > 15) throw new Error('Invalid picks');
+        return { picks: raw.picks.map(p => ({ element: p.element, position: p.position, captain: !!p.is_captain, vice: !!p.is_vice_captain })),
           bank: Number.isInteger(raw.entry_history?.bank) ? raw.entry_history.bank : null };
       }, 3600_000);
       return payload;

@@ -1,24 +1,26 @@
 import { Bell, CalendarDays, CircleHelp, ExternalLink, LayoutGrid, Moon, Settings2, Shirt, Sparkles, Sun, X, Clock3, ChevronDown } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { openFpl } from '../services/platform';
 import { useLocale } from './Locale';
 import { IconButton, Next } from './ui';
 import { gameweek, type Round } from '../domain/model';
 
-export type Route = 'home' | 'matches' | 'squad' | 'drafts' | 'players' | 'assistant' | 'settings';
-const paths: Record<Route, string> = { home: '/', matches: '/matches', squad: '/squad', drafts: '/squad/drafts', players: '/players', assistant: '/assistant', settings: '/settings' };
+export type Route = 'home' | 'matches' | 'squad' | 'published' | 'drafts' | 'players' | 'assistant' | 'settings';
+const paths: Record<Route, string> = { home: '/', matches: '/matches', squad: '/squad', published: '/squad/published', drafts: '/squad/drafts', players: '/players', assistant: '/assistant', settings: '/settings' };
 export const routeHref = (route: Route) => `#${paths[route]}`;
 export const go = (route: Route) => { if (location.hash === routeHref(route)) window.scrollTo(0, 0); else location.hash = paths[route]; };
 const fromHash = () => (Object.keys(paths) as Route[]).find(key => routeHref(key) === location.hash) ?? 'home';
-export function useRoute() {
-  const [route, set] = useState<Route>(fromHash);
-  useEffect(() => { const change = () => { set(fromHash()); window.scrollTo(0, 0); }; window.addEventListener('hashchange', change); return () => window.removeEventListener('hashchange', change); }, []);
-  return route;
-}
-export function Brand() {
+const subscribeToRoute = (notify: () => void) => {
+  const change = () => { notify(); window.scrollTo(0, 0); };
+  window.addEventListener('hashchange', change);
+  return () => window.removeEventListener('hashchange', change);
+};
+export const useRoute = () => useSyncExternalStore(subscribeToRoute, fromHash);
+export function Brand({ link = true }: { link?: boolean }) {
   const { t } = useLocale();
-  return <a className="brand" href={routeHref('home')} aria-label="ZolFPL"><img src="/icons/brand.svg" alt="" width="44" height="44" />
-    <span><strong dir="ltr">Zol<span>FPL</span><i>.</i></strong><small>{t('فانتازي بروح سودانية', 'Fantasy, the Sudanese way')}</small></span></a>;
+  const content = <><img src="/icons/brand.svg" alt="" width="44" height="44" />
+    <span><strong dir="ltr">Zol<span>FPL</span><i>.</i></strong><small>{t('فانتازي بروح سودانية', 'Fantasy, the Sudanese way')}</small></span></>;
+  return link ? <a className="brand" href={routeHref('home')} aria-label="ZolFPL">{content}</a> : <div className="brand">{content}</div>;
 }
 export function Shell({ route, children, dark, onTheme, onLanguage, round, reminders, availableUpdate }: {
   route: Route; children: ReactNode; dark: boolean; onTheme: () => void; onLanguage: () => void; round: Round | null; reminders: boolean; availableUpdate: boolean;
@@ -41,7 +43,7 @@ export function Shell({ route, children, dark, onTheme, onLanguage, round, remin
     { id: 'assistant', icon: Sparkles, label: t('مساعد زول', 'Zol Assistant'), short: t('مساعد زول', 'Assistant') },
     { id: 'settings', icon: Settings2, label: t('الإعدادات', 'Settings'), short: t('الإعدادات', 'Settings') },
   ] as const;
-  const section = route === 'drafts' || route === 'players' ? 'squad' : route;
+  const section = route === 'drafts' || route === 'players' || route === 'published' ? 'squad' : route;
   const links = (mobile = false) => entries.map(entry => <a key={entry.id} href={routeHref(entry.id)}
     className={`nav-item ${section === entry.id ? 'active' : ''}`} aria-current={section === entry.id ? 'page' : undefined}>
       <entry.icon size={20} strokeWidth={1.85} /><span>{mobile ? entry.short : entry.label}</span>

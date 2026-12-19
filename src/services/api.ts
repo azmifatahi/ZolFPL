@@ -108,12 +108,13 @@ export async function fetchDataset() {
   } catch (error) { if (candidate) return candidate; throw error; }
 }
 export interface PublicPicks { picks: { element: number; position: number; captain: boolean; vice: boolean }[]; bank: number | null }
-export async function fetchPicks(entry: number, round: number) {
+export async function fetchPicks(entry: number, round: number, signal?: AbortSignal) {
   if (!Number.isInteger(entry) || entry < 1 || entry > 99999999 || !Number.isInteger(round) || round < 1 || round > 38) throw new Error('Invalid picks');
+  if (signal?.aborted) throw new DOMException('Lookup cancelled', 'AbortError');
   if (android && !hasOrigin()) return publicNative<PublicPicks>('picks', entry, round);
-  try { return await api<PublicPicks>(`fpl/entry/${entry}/${round}`); }
+  try { return await api<PublicPicks>(`fpl/entry/${entry}/${round}`, { signal, cache: 'no-store' }); }
   catch (error) {
-    if (!android || (error instanceof ApiError && (error.status < 500 || error.retryMs >= 60_000))) throw error;
+    if (signal?.aborted || !android || (error instanceof ApiError && (error.status < 500 || error.retryMs >= 60_000))) throw error;
     return publicNative<PublicPicks>('picks', entry, round);
   }
 }

@@ -35,11 +35,13 @@ export function createApi(config = {}, { fetcher } = {}) {
   api.get('/fpl/entry/:id/:round', limiter(10, 60_000), async (req, res) => {
     try {
       const entry = await source.entry(Number(req.params.id), Number(req.params.round));
-      if (!entry) return res.status(404).json({ error: 'picks_not_published' });
+      if (!entry) return res.set('Cache-Control', 'no-store').status(404).json({ error: 'picks_not_published' });
       res.set('Cache-Control', 'public, max-age=60').json(entry);
     } catch (e) {
       if (e instanceof TypeError && e.message === 'Invalid entry or round') return res.status(400).json({ error: 'invalid_entry' });
-      res.set('Cache-Control', 'no-store').set('Retry-After', String(Math.max(2, Math.ceil((e.wait ?? 2_000) / 1000)))).status(503).json({ error: 'entry_unavailable' });
+      // Report blocked public reads without exposing upstream login pages, headers or credentials.
+      const status = [401, 403, 429].includes(e.upstreamStatus) ? e.upstreamStatus : 503;
+      res.set('Cache-Control', 'no-store').set('Retry-After', String(Math.max(2, Math.ceil((e.wait ?? 2_000) / 1000)))).status(status).json({ error: 'entry_unavailable' });
     }
   });
   api.get('/updates', async (_req, res) => {

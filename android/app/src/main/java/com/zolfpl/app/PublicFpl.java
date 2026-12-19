@@ -75,14 +75,16 @@ final class PublicFpl {
         if (entry < 1 || entry > 99_999_999 || round < 1 || round > 38) throw new Failure(400, 0);
         JSONObject root = (JSONObject) getJson("entry/" + entry + "/event/" + round + "/picks/");
         JSONArray original = root.getJSONArray("picks");
+        if (original.length() > 15) throw new IOException("Invalid public picks count");
         JSONArray picks = new JSONArray();
-        for (int i = 0; i < Math.min(15, original.length()); i++) {
+        for (int i = 0; i < original.length(); i++) {
             JSONObject src = original.getJSONObject(i);
             picks.put(new JSONObject().put("element", src.getInt("element")).put("position", src.getInt("position"))
                 .put("captain", src.optBoolean("is_captain")).put("vice", src.optBoolean("is_vice_captain")));
         }
         JSONObject history = root.optJSONObject("entry_history");
-        return new JSONObject().put("picks", picks).put("bank", history == null || history.isNull("bank") ? JSONObject.NULL : history.optInt("bank", 0));
+        Object bank = history == null ? null : history.opt("bank");
+        return new JSONObject().put("picks", picks).put("bank", bank instanceof Number ? bank : JSONObject.NULL);
     }
     private static Object getJson(String path) throws Exception {
         long remaining = retryAt - System.currentTimeMillis();

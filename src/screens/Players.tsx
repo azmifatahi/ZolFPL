@@ -7,7 +7,7 @@ import { Button, Crest, Empty, IconButton } from '../components/ui';
 import { SquadTabs } from './Squad';
 
 type Sort = 'points' | 'price' | 'form' | 'ownership' | 'xg' | 'xa';
-export function Players({ data, round, draftCount, onPlayer }: { data: Dataset; round?: number; draftCount: number; onPlayer: (id: number) => void }) {
+export function Players({ data, round, draftCount, published, onPlayer }: { data: Dataset; round?: number; draftCount: number; published?: boolean; onPlayer: (id: number) => void }) {
   const { t, player, team, position } = useLocale();
   const [search, setSearch] = useState(''), [sort, setSort] = useState<Sort>('points'), [pos, setPos] = useState<'all' | Pos>('all');
   const [pick, setPick] = useState<number[]>([]), [comparison, setComparison] = useState(false), [limit, setLimit] = useState(25);
@@ -18,7 +18,7 @@ export function Players({ data, round, draftCount, onPlayer }: { data: Dataset; 
   return <div className="page-flow">
     <header className="page-title"><div><div className="eyebrow"><Crosshair size={15} />{t('استكشف الأرقام', 'BEYOND THE SCORE')}</div><h1>{t('دليل اللاعبين', 'Player explorer')}</h1><p>{t('قارن الأرقام، شوف الجاهزية، واختَر بذكاء.', 'Compare the numbers, check availability and make your call.')}</p></div>
       <Button disabled={compare.length < 2} onClick={() => setComparison(true)}><ChartNoAxesColumnIncreasing size={18} />{t('قارن اللاعبين', 'Compare players')} <bdi>{compare.length}/4</bdi></Button></header>
-    <SquadTabs current="players" count={draftCount} />
+    <SquadTabs current="players" count={draftCount} published={published} />
     <section className="card player-directory">
       <div className="player-toolbar"><div className="search-control"><Search size={18} /><input aria-label={t('البحث عن لاعب', 'Search for a player')} placeholder={t('ابحث عن لاعب أو نادٍ…', 'Search players or clubs…')} value={search} onChange={e => { setSearch(e.target.value); setLimit(25); }} />
         {!!search && <IconButton label={t('مسح البحث', 'Clear search')} onClick={() => setSearch('')}><X size={16} /></IconButton>}</div>

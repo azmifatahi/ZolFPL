@@ -4,6 +4,9 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor
 
 export const isAndroid = Capacitor.getPlatform() === 'android';
 export const OFFICIAL_FPL = 'https://fantasy.premierleague.com/';
+export const OFFICIAL_TEAM = `${OFFICIAL_FPL}en/my-team`;
+// Custom Tabs is a separate user agent. No auth callbacks, cookies or tokens are read by ZolFPL.
+export const openOfficialTeam = () => Browser.open({ url: OFFICIAL_TEAM, toolbarColor: '#124733' });
 export const RELEASES = 'https://github.com/azmifatahi/ZolFPL/releases';
 export const NEWS = 'https://www.premierleague.com/en/news';
 
