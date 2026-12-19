@@ -16,17 +16,21 @@ export class ApiError extends Error {
 export async function api<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   // Controller fallback also works on Android WebViews without AbortSignal.timeout().
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('Request timed out')), 10_000);
+  const abort = () => controller.abort(options.signal?.reason);
+  if (options.signal?.aborted) abort();
+  else options.signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(() => controller.abort(new Error('Request timed out')), endpoint === 'fpl/snapshot' ? 12_000 : 10_000);
   try {
-  const res = await fetch(`${origin()}/api/${endpoint}`, { ...options, credentials: 'omit', signal: options.signal ?? controller.signal,
-    headers: { Accept: 'application/json', ...options.headers } });
-  if (!res.ok) {
-    const header = res.headers.get('Retry-After');
-    const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : header ? Date.parse(header) - Date.now() : 0;
-    throw new ApiError(res.status, Number.isFinite(delay) ? Math.max(0, Math.min(delay, 86400_000)) : 0);
-  }
-  return await res.json();
-  } finally { clearTimeout(timer); }
+    const headers = new Headers(options.headers);
+    headers.set('Accept', 'application/json');
+    const res = await fetch(`${origin()}/api/${endpoint}`, { ...options, credentials: 'omit', signal: controller.signal, headers });
+    if (!res.ok) {
+      const header = res.headers.get('Retry-After');
+      const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : header ? Date.parse(header) - Date.now() : 0;
+      throw new ApiError(res.status, Number.isFinite(delay) ? Math.max(0, Math.min(delay, 86400_000)) : 0);
+    }
+    return await res.json();
+  } finally { clearTimeout(timer); options.signal?.removeEventListener('abort', abort); }
 }
 
 type Raw = Record<string, unknown>;
@@ -107,5 +111,9 @@ export interface PublicPicks { picks: { element: number; position: number; capta
 export async function fetchPicks(entry: number, round: number) {
   if (!Number.isInteger(entry) || entry < 1 || entry > 99999999 || !Number.isInteger(round) || round < 1 || round > 38) throw new Error('Invalid picks');
   if (android && !hasOrigin()) return publicNative<PublicPicks>('picks', entry, round);
-  return api<PublicPicks>(`fpl/entry/${entry}/${round}`);
+  try { return await api<PublicPicks>(`fpl/entry/${entry}/${round}`); }
+  catch (error) {
+    if (!android || (error instanceof ApiError && (error.status < 500 || error.retryMs >= 60_000))) throw error;
+    return publicNative<PublicPicks>('picks', entry, round);
+  }
 }

@@ -32,8 +32,8 @@ export function sanitizeVault(input: unknown): Vault {
         && draft.updated < Date.now() + 7 * 86400_000 && Array.isArray(draft.ids) && draft.ids.length <= 15
         && draft.ids.every(safeId) && new Set(draft.ids).size === draft.ids.length && Number.isInteger(draft.budget)
         && draft.budget >= 100 && draft.budget <= 3000;
-    }).map(d => ({ id: d.id, name: d.name, updated: d.updated, budget: d.budget, ids: d.ids, captain: safeId(d.captain) ? d.captain : undefined,
-      vice: safeId(d.vice) ? d.vice : undefined, deleted: d.deleted === true, round: d.round && d.round >= 1 && d.round <= 38 ? d.round : undefined,
+    }).map(d => ({ id: d.id, name: d.name, updated: d.updated, budget: d.budget, ids: d.ids, captain: safeId(d.captain) && d.ids.includes(d.captain!) ? d.captain : undefined,
+      vice: safeId(d.vice) && d.vice !== d.captain && d.ids.includes(d.vice!) ? d.vice : undefined, deleted: d.deleted === true, round: d.round && d.round >= 1 && d.round <= 38 ? d.round : undefined,
       source: d.source === 'assistant' ? 'assistant' : 'manual', plan: !d.deleted ? sanitizedPlan(d.plan) : undefined }));
     count += output[season].length;
   }

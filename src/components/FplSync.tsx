@@ -19,7 +19,7 @@ export function FplSync({ data, demo, busy, failed, refresh, setDemo }: { data: 
         : t('باقي أقسام التطبيق تظل متاحة أثناء الاتصال.', 'You can keep using the app while it connects.')}</p></div>
     <div className="inline-actions">
       {!demo && <Button variant="outline" disabled={busy} onClick={refresh}>{t('أعد المحاولة', 'Retry sync')}</Button>}
-      <Button variant={demo ? 'outline' : 'ghost'} onClick={() => setDemo(!demo)}>{demo ? t('ارجع للبيانات الحقيقية', 'Return to real data') : t('جرّب العرض التجريبي', 'Try demo')}</Button>
+      {(demo || data.mode === 'offline') && <Button variant={demo ? 'outline' : 'ghost'} onClick={() => setDemo(!demo)}>{demo ? t('ارجع للبيانات الحقيقية', 'Return to real data') : t('جرّب العرض التجريبي', 'Try demo')}</Button>}
     </div>
   </div>;
 }

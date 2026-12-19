@@ -12,7 +12,8 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import java.text.DateFormat;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Date;
 import java.util.Iterator;
 import java.util.Locale;
@@ -22,8 +23,7 @@ import org.json.JSONObject;
 final class DeadlineAlarms {
     static final String FIRE = "com.zolfpl.app.DEADLINE_FIRE";
     private static final String CHANNEL = "zolfpl-deadline-v1";
-    private static final int FIRST = 27800;
-    private static final int[] OFFSETS = {1440, 180, 30};
+
 
     private static SharedPreferences prefs(Context context) { return context.getSharedPreferences("zolfpl-deadlines-v2", Context.MODE_PRIVATE); }
     private static JSONObject object(String text) {
@@ -40,21 +40,22 @@ final class DeadlineAlarms {
         String lang = "ar".equals(requested.optString("lang")) ? "ar" : "en";
         JSONArray offsets = requested.optJSONArray("offsets");
         JSONArray validated = new JSONArray();
-        for (int offset : OFFSETS) if (contains(offsets, offset)) validated.put(offset);
+        for (int offset : DeadlineSchedule.OFFSETS) if (contains(offsets, offset)) validated.put(offset);
         int plan = requested.optInt("plan", 0);
         if (plan != 30 && plan != 60 && plan != 180) plan = 0;
         JSONObject settings = new JSONObject().put("enabled", requested.optBoolean("enabled"))
             .put("lang", lang).put("offsets", validated).put("plan", plan);
         if (!prefs(context).edit().putString("settings", settings.toString()).commit()) throw new IllegalStateException("Could not persist reminders");
         updateRounds(context, requested.optJSONArray("events"), requested.optLong("captured"));
-        reconcile(context);
+        reconcile(context, false);
         DeadlineRefreshWorker.configure(context, settings.optBoolean("enabled"));
     }
     static synchronized void updateRounds(Context context, JSONArray rounds, long captured) throws Exception {
         SharedPreferences storage = prefs(context);
         long now = System.currentTimeMillis();
-        if (rounds == null || rounds.length() == 0 || captured <= 0 || captured > now + 120_000
-            || captured < storage.getLong("captured", 0)) return;
+        long previous = storage.getLong("captured", 0);
+        if (rounds == null || captured <= 0 || captured > now + 120_000
+            || (previous <= now + 120_000 && captured < previous)) return;
         JSONArray filtered = new JSONArray();
         for (int i = 0; i < Math.min(38, rounds.length()); i++) {
             JSONObject round = rounds.optJSONObject(i);
@@ -64,10 +65,10 @@ final class DeadlineAlarms {
                 filtered.put(new JSONObject().put("id", id).put("deadline", deadline));
             }
         }
-        if (filtered.length() == 0) return;
+        if (filtered.length() == 0 && rounds.length() != 0) return;
         if (!storage.edit().putString("rounds", filtered.toString()).putLong("captured", captured).commit()) throw new IllegalStateException("Could not persist deadline data");
     }
-    static synchronized void reconcile(Context context) throws Exception {
+    static synchronized void reconcile(Context context, boolean force) throws Exception {
         SharedPreferences storage = prefs(context);
         JSONObject settings = object(storage.getString("settings", "{}"));
         JSONObject previous = object(storage.getString("alarms", "{}"));
@@ -75,19 +76,26 @@ final class DeadlineAlarms {
         long now = System.currentTimeMillis();
         if (settings.optBoolean("enabled") && canNotify(context)) {
             JSONArray all = new JSONArray(storage.getString("rounds", "[]"));
-            ArrayList<JSONObject> future = new ArrayList<>();
-            for (int i = 0; i < all.length(); i++) if (all.getJSONObject(i).optLong("deadline") > now) future.add(all.getJSONObject(i));
-            Collections.sort(future, (a, b) -> Long.compare(a.optLong("deadline"), b.optLong("deadline")));
-            for (int i = 0; i < Math.min(4, future.size()); i++) {
-                JSONObject round = future.get(i);
-                int planLead = i == 0 ? settings.optInt("plan") : 0;
-                for (int j = 0; j < OFFSETS.length; j++) {
-                    if (contains(settings.optJSONArray("offsets"), OFFSETS[j]) && OFFSETS[j] != planLead) add(next, round, j, OFFSETS[j], now, storage, previous);
-                }
-                if (planLead > 0) add(next, round, 4, planLead, now, storage, previous);
+            ArrayList<DeadlineSchedule.Round> rounds = new ArrayList<>();
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject round = all.getJSONObject(i);
+                rounds.add(new DeadlineSchedule.Round(round.getInt("id"), round.getLong("deadline")));
+            }
+            Set<Integer> offsets = new HashSet<>();
+            for (int offset : DeadlineSchedule.OFFSETS) if (contains(settings.optJSONArray("offsets"), offset)) offsets.add(offset);
+            for (DeadlineSchedule.Alarm alarm : DeadlineSchedule.upcoming(rounds, offsets, settings.optInt("plan"), now)) {
+                String key = Integer.toString(alarm.id);
+                JSONObject old = previous.optJSONObject(key);
+                if (!DeadlineSchedule.keep(alarm, now, old == null ? 0 : old.optLong("fire"), storage.getLong("fired-" + key, 0))) continue;
+                next.put(key, new JSONObject().put("round", alarm.round.id).put("fire", alarm.fire)
+                    .put("deadline", alarm.round.deadline).put("plan", alarm.plan));
             }
         }
-        if (!storage.edit().putString("alarms", next.toString()).commit()) throw new IllegalStateException("Could not persist scheduled alarms");
+        boolean exact = exact(context);
+        boolean rearm = force || exact != storage.getBoolean("exact", false);
+        if (!storage.edit().putString("alarms", next.toString()).putBoolean("exact", exact).commit()) {
+            throw new IllegalStateException("Could not persist scheduled alarms");
+        }
         AlarmManager manager = context.getSystemService(AlarmManager.class);
         if (manager == null) return;
         Iterator<String> old = previous.keys();
@@ -99,9 +107,11 @@ final class DeadlineAlarms {
         while (scheduled.hasNext()) {
             String key = scheduled.next();
             long fire = next.getJSONObject(key).getLong("fire");
+            JSONObject previousAlarm = previous.optJSONObject(key);
+            if (!rearm && previousAlarm != null && previousAlarm.optLong("fire") == fire) continue;
             PendingIntent intent = alarmIntent(context, Integer.parseInt(key), fire);
             long wake = Math.max(fire, now + 1000);
-            if (exact(context)) {
+            if (exact) {
                 try { manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, wake, intent); continue; }
                 catch (SecurityException revoked) { /* permission can change while the app is scheduling */ }
             }
@@ -113,15 +123,6 @@ final class DeadlineAlarms {
         for (int j = 0; j < offsets.length(); j++) if (offsets.optInt(j) == value) return true;
         return false;
     }
-    private static void add(JSONObject map, JSONObject round, int slot, int offset, long now, SharedPreferences storage, JSONObject previous) throws Exception {
-        int id = round.getInt("id"), key = FIRST + id * 10 + slot;
-        long deadline = round.getLong("deadline"), fire = deadline - offset * 60_000L;
-        JSONObject existing = previous.optJSONObject(Integer.toString(key));
-        // A pending inexact alarm may be delayed by Doze. A refresh must not discard it immediately.
-        boolean recentPending = existing != null && existing.optLong("fire") == fire && now - fire < 30 * 60_000;
-        if ((fire <= now && !recentPending) || storage.getLong("fired-" + key, 0) == fire) return;
-        map.put(Integer.toString(key), new JSONObject().put("round", id).put("fire", fire).put("deadline", deadline).put("plan", slot == 4));
-    }
     private static PendingIntent alarmIntent(Context context, int id, long fire) {
         Intent intent = new Intent(context, DeadlineReceiver.class).setAction(FIRE).putExtra("id", id).putExtra("fire", fire);
         return PendingIntent.getBroadcast(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -131,8 +132,8 @@ final class DeadlineAlarms {
         long fire = intent.getLongExtra("fire", 0), now = System.currentTimeMillis();
         SharedPreferences storage = prefs(context);
         JSONObject alarm = object(storage.getString("alarms", "{}")).optJSONObject(Integer.toString(id));
-        if (!enabled(context) || !canNotify(context) || alarm == null || alarm.optLong("fire") != fire
-            || storage.getLong("fired-" + id, 0) == fire || now + 2000 < fire || now >= alarm.optLong("deadline")) return;
+        if (!enabled(context) || !canNotify(context) || alarm == null || !DeadlineSchedule.due(now, fire,
+            alarm.optLong("fire"), alarm.optLong("deadline"), storage.getLong("fired-" + id, 0))) return;
         boolean ar = "ar".equals(object(storage.getString("settings", "{}")).optString("lang"));
         String title = alarm.optBoolean("plan") ? (ar ? "يا زول، راجع خطة الجولة" : "Review your gameweek plan")
             : (ar ? "يا زول، الديدلاين قرّب!" : "Deadline approaching!");
@@ -148,7 +149,7 @@ final class DeadlineAlarms {
             manager.notify(id, new NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_stat_zolfpl)
                 .setContentTitle(title).setContentText(body).setStyle(new NotificationCompat.BigTextStyle().bigText(body))
                 .setAutoCancel(true).setPriority(NotificationCompat.PRIORITY_HIGH).setContentIntent(open).build());
-            storage.edit().putLong("fired-" + id, fire).apply();
+            storage.edit().putLong("fired-" + id, fire).commit();
         } catch (SecurityException revoked) { /* notifications cannot be posted after permission is revoked */ }
     }
 }

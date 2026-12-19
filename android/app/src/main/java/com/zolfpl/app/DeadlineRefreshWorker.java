@@ -47,7 +47,7 @@ public final class DeadlineRefreshWorker extends Worker {
             }
             if (isStopped() || !DeadlineAlarms.enabled(context)) return Result.success();
             DeadlineAlarms.updateRounds(context, parsed, snapshot.updated);
-            DeadlineAlarms.reconcile(context);
+            DeadlineAlarms.reconcile(context, false);
             return Result.success();
         } catch (PublicFpl.Failure e) {
             return (e.retryMs > 30 * 60_000 || e.status == 403 || e.status == 429 || getRunAttemptCount() > 0) ? Result.success() : Result.retry();

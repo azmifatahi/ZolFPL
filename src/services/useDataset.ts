@@ -10,13 +10,18 @@ import { load, store } from './storage';
 const pollEvery = 75_000;
 export function useDataset() {
   const [snapshot, setSnapshot] = useState(() => cachedSnapshot(load<Dataset | null>('snapshot', null)));
-  const [demo, setDemo] = useState(false);
+  const [demoRequested, setDemoRequested] = useState(false);
+  const demo = demoRequested && snapshot.mode === 'offline';
+  const setDemo = (enabled: boolean) => setDemoRequested(enabled && snapshot.mode === 'offline');
   const [refreshing, setRefreshing] = useState(true);
   const [failed, setFailed] = useState(false);
   const snapshotRef = useRef(snapshot);
   const nextAllowed = useRef(0), hardBackoff = useRef(0), busy = useRef(false), failures = useRef(0);
   const refresh = useCallback(async (manual = false) => {
     const now = Date.now();
+    if (snapshotRef.current.mode === 'live' && now - snapshotRef.current.updated > 5 * 60_000) {
+      snapshotRef.current = staleSnapshot(snapshotRef.current); setSnapshot(snapshotRef.current);
+    }
     if (busy.current || now < hardBackoff.current || (!manual && now < nextAllowed.current)) return;
     busy.current = true;
     // Keep cached content visible throughout the bounded read and retry.
@@ -24,7 +29,7 @@ export function useDataset() {
     try {
       const next = await retryFeed(fetchDataset);
       const chosen = preferSnapshot(snapshotRef.current, next);
-      snapshotRef.current = chosen; setSnapshot(chosen);
+      snapshotRef.current = chosen; setSnapshot(chosen); setDemoRequested(false);
       store('snapshot', chosen); setFailed(false); failures.current = 0;
       nextAllowed.current = Date.now() + (next.mode === 'stale' ? 60_000 : 55_000);
       hardBackoff.current = Date.now() + 5_000;

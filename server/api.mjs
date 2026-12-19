@@ -16,7 +16,7 @@ export function createApi(config = {}, { fetcher } = {}) {
     const origin = req.get('Origin');
     if (origin) {
       res.vary('Origin');
-      if (origins.has(origin)) res.set('Access-Control-Allow-Origin', origin);
+      if (origins.has(origin)) res.set('Access-Control-Allow-Origin', origin).set('Access-Control-Expose-Headers', 'Retry-After');
     }
     if (req.method === 'OPTIONS') {
       if (!origins.has(origin)) return res.sendStatus(403);
@@ -37,7 +37,10 @@ export function createApi(config = {}, { fetcher } = {}) {
       const entry = await source.entry(Number(req.params.id), Number(req.params.round));
       if (!entry) return res.status(404).json({ error: 'picks_not_published' });
       res.set('Cache-Control', 'public, max-age=60').json(entry);
-    } catch (e) { res.status(e instanceof TypeError && e.message === 'Invalid entry or round' ? 400 : 503).json({ error: 'entry_unavailable' }); }
+    } catch (e) {
+      if (e instanceof TypeError && e.message === 'Invalid entry or round') return res.status(400).json({ error: 'invalid_entry' });
+      res.set('Cache-Control', 'no-store').set('Retry-After', String(Math.max(2, Math.ceil((e.wait ?? 2_000) / 1000)))).status(503).json({ error: 'entry_unavailable' });
+    }
   });
   api.get('/updates', async (_req, res) => {
     try { res.json({ release: await source.update() }); }

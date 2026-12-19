@@ -8,7 +8,27 @@ const githubHosts = new Set(['github.com', 'api.github.com', 'release-assets.git
 const UA = 'ZolFPL/1.0 (read-only fantasy football dashboard; github.com/azmifatahi/ZolFPL)';
 
 /** Coalesces concurrent reads, caps cache size and honors upstream Retry-After. */
-export function cachedSources(fetcher = fetch, clock = Date.now) {
+async function readJson(response, max) {
+  if (!response.body || Number(response.headers.get('content-length')) > max) {
+    await response.body?.cancel();
+    throw new Error('Response exceeds the public read limit');
+  }
+  const reader = response.body.getReader();
+  let size = 0;
+  const chunks = [];
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) { await reader.cancel(); throw new Error('Response exceeds the public read limit'); }
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+  } finally { reader.releaseLock(); }
+}
+
+export function cachedSources(fetcher = fetch, clock = Date.now, timeoutFor = options => options.github || options.redirects === 'follow' ? 4_500 : 5_000) {
   const slots = new Map();
   return async function get(key, ttl, load, staleFor = 21600_000) {
     const now = clock();
@@ -25,12 +45,12 @@ export function cachedSources(fetcher = fetch, clock = Date.now) {
     if (!slot.failed && slot.time && now - slot.time < ttl) return { payload: slot.payload, time: slot.time, stale: false };
     const old = () => {
       if (slot.time && clock() - slot.time < staleFor) return { payload: slot.payload, time: slot.time, stale: true };
-      throw Object.assign(new Error('Source unavailable'), { wait: Math.max(0, slot.retry - clock()) });
+      throw Object.assign(new Error('Source unavailable', { cause: slot.error }), { wait: Math.max(0, slot.retry - clock()) });
     };
     if (slot.pending) return slot.pending;
     if (now < slot.retry) return old();
     async function fetchJson(address, { allow404 = false, github = false, redirects = 'error' } = {}) {
-      const signal = AbortSignal.timeout(6500);
+      const signal = AbortSignal.timeout(timeoutFor({ github, redirects }));
       let url = new URL(address);
       for (let hops = 0; hops <= 5; hops++) {
         if (redirects === 'follow' && (url.protocol !== 'https:' || url.port || url.username || url.password || !githubHosts.has(url.hostname))) throw new Error('Unexpected GitHub asset origin');
@@ -43,26 +63,26 @@ export function cachedSources(fetcher = fetch, clock = Date.now) {
           url = new URL(location, url);
           continue;
         }
-        if (allow404 && response.status === 404) return null;
+        if (allow404 && response.status === 404) { await response.body?.cancel(); return null; }
         if (!response.ok) {
           const header = response.headers.get('retry-after');
           const supplied = header && (/^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - clock());
           const cooldown = response.status === 429 || response.status === 403 ? 300_000 : 30_000;
           await response.body?.cancel();
           const error = new Error(`Upstream HTTP ${response.status}`);
-          error.wait = Math.max(cooldown, Number.isFinite(supplied) ? supplied : 0);
+          error.wait = Math.min(86_400_000, Math.max(cooldown, Number.isFinite(supplied) ? supplied : 0));
           error.global = response.status === 429 || response.status === 403;
           throw error;
         }
-        return response.json();
+        return readJson(response, redirects === 'follow' ? 8192 : github ? 350_000 : 3_800_000);
       }
       throw new Error('Too many asset redirects');
     }
     slot.pending = Promise.resolve().then(() => load(fetchJson)).then(payload => {
-      slot.payload = payload; slot.time = clock(); slot.retry = 0; slot.failed = false;
+      slot.payload = payload; slot.time = clock(); slot.retry = 0; slot.failed = false; slot.error = undefined;
       return { payload, time: slot.time, stale: false };
     }).catch(error => {
-      slot.failed = true; slot.retry = clock() + (error.wait ?? 30_000);
+      slot.failed = true; slot.error = error; slot.retry = clock() + (error.wait ?? 30_000);
       return old();
     }).finally(() => { slot.pending = undefined; });
     return slot.pending;
@@ -120,7 +140,8 @@ export function createSources({ fetcher, config }) {
   async function officialSnapshot() {
       const [base, fixtures] = await Promise.all([
         fpl('bootstrap', 120_000, 'bootstrap-static/', payload => {
-          if (!payload?.events?.length || !payload?.teams?.length || !payload?.elements?.length) throw new Error('Invalid bootstrap');
+          if (![payload?.events, payload?.teams, payload?.elements].every(items => Array.isArray(items) && items.length)
+            || payload.events.length > 38 || payload.teams.length > 32 || payload.elements.length > 2400) throw new Error('Invalid bootstrap');
           const { events, teams, elements } = payload;
           const select = (rows, fields) => rows.map(row => Object.fromEntries(fields.map(f => [f, row[f]])));
           return {
@@ -130,7 +151,7 @@ export function createSources({ fetcher, config }) {
           };
         }),
         fpl('fixtures', 60_000, 'fixtures/', payload => {
-          if (!Array.isArray(payload)) throw new Error('Invalid fixtures');
+          if (!Array.isArray(payload) || payload.length > 500) throw new Error('Invalid fixtures');
           return payload.map(({ id, event, team_h, team_a, kickoff_time, team_h_score, team_a_score, started, finished, finished_provisional, team_h_difficulty, team_a_difficulty }) =>
             ({ id, event, team_h, team_a, kickoff_time, team_h_score, team_a_score, started, finished, finished_provisional, team_h_difficulty, team_a_difficulty }));
         }),
@@ -142,10 +163,18 @@ export function createSources({ fetcher, config }) {
     async snapshot() {
       if (config.FPL_DEMO_ONLY === '1') throw new Error('Public feed disabled');
       if (config.FPL_SOURCE === 'github') return mirroredSnapshot();
-      try { return await officialSnapshot(); }
-      catch (primary) {
-        if (config.FPL_SOURCE === 'official') throw primary;
-        try { return await mirroredSnapshot(); } catch { throw primary; }
+      let official, failure;
+      try { official = await officialSnapshot(); } catch (error) { failure = error; }
+      if (config.FPL_SOURCE === 'official' || (official && !official.stale)) {
+        if (!official) throw failure;
+        return official;
+      }
+      try {
+        const mirror = await mirroredSnapshot();
+        return official && official.updated >= mirror.updated ? official : mirror;
+      } catch {
+        if (official) return official;
+        throw failure;
       }
     },
     async entry(id, round) {
@@ -176,7 +205,7 @@ export function createSources({ fetcher, config }) {
         const digest = await read(manifest.browser_download_url, { redirects: 'follow' });
         if (digest?.versionName !== version || digest.versionCode !== versionCode(version) || !ints(digest.versionCode, 1, 2_100_000_000)
           || digest.applicationId !== PACKAGE || digest.apk !== name || digest.size !== apk.size
-          || !/^[a-f0-9]{64}$/.test(digest.sha256) || (apk.digest && apk.digest !== `sha256:${digest.sha256}`)) throw new Error('Invalid release manifest');
+          || !/^[a-f0-9]{64}$/.test(digest.sha256) || !/^[a-f0-9]{64}$/.test(digest.signerSha256) || (apk.digest && apk.digest !== `sha256:${digest.sha256}`)) throw new Error('Invalid release manifest');
         return { version, code: digest.versionCode, size: apk.size, apk: apk.browser_download_url, sha256: digest.sha256,
           changelog: String(release.body ?? '').slice(0, 6500), page: `https://github.com/${REPO}/releases/tag/${tag}` };
       }, 3600_000);

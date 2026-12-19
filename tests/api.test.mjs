@@ -63,7 +63,7 @@ test('expired source serves an explicitly stale value and honors Retry-After', a
 });
 
 test('GitHub release assets must match tag, package ID, APK size and digest', async () => {
-  const manifest = { versionName: '1.2.3', versionCode: 1002003, applicationId: 'com.zolfpl.app', size: 321, sha256: checksum, apk: 'ZolFPL-1.2.3.apk' };
+  const manifest = { versionName: '1.2.3', versionCode: 1002003, applicationId: 'com.zolfpl.app', size: 321, sha256: checksum, signerSha256: checksum, apk: 'ZolFPL-1.2.3.apk' };
   const assets = [
     { name: manifest.apk, size: 321, digest: `sha256:${checksum}`, browser_download_url: `${root}${manifest.apk}` },
     { name: 'zolfpl-update.json', size: 350, browser_download_url: `${root}zolfpl-update.json` },
