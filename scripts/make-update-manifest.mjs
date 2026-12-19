@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { APPLICATION_ID, packageVersion } from './version.mjs';
 
 const [path, output, fingerprint] = process.argv.slice(2);
@@ -17,4 +17,6 @@ const metadata = { applicationId: APPLICATION_ID, versionName: version, versionC
   size, sha256: hash.digest('hex'), apk, signerSha256: fingerprint.toLowerCase() };
 await mkdir(dirname(output), { recursive: true });
 await writeFile(output, JSON.stringify(metadata, null, 2) + '\n');
-await writeFile(`${path}.sha256`, `${metadata.sha256}  ${apk}\n`);
+const checksums = `${metadata.sha256}  ${apk}\n`;
+await writeFile(join(dirname(path), 'SHA256SUMS.txt'), checksums);
+await writeFile(`${path}.sha256`, checksums);

@@ -66,6 +66,23 @@ jobs:
             exit 1
           fi
           tail -20 "$log"
+      - name: Verify the built APK identity and version bump
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/$BUILD_TOOLS"
+          "$sdk/aapt2" dump badging android/app/build/outputs/apk/debug/app-debug.apk \
+            | node scripts/check-apk-identity.mjs debug
+      - name: Prove that Release cannot be built without signing inputs
+        working-directory: android
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/android-unsigned-check.log"
+          if env -u ANDROID_KEYSTORE_PATH -u ANDROID_KEYSTORE_PASSWORD -u ANDROID_KEY_ALIAS -u ANDROID_KEY_PASSWORD \
+            ./gradlew --offline --no-daemon :app:assembleRelease --dry-run > "$log" 2>&1; then
+            echo 'Release would run without signing inputs' >&2
+            exit 1
+          fi
+          grep -F 'Release signing requires ANDROID_KEYSTORE_PATH' "$log" || { cat "$log"; exit 1; }
       - name: Upload installable test APK
         uses: actions/upload-artifact@v4
         with:
@@ -104,13 +121,11 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: true
       - name: Validate release tag and version
         id: meta
         env:
           GH_TOKEN: ${{ github.token }}
+          ANDROID_PREVIOUS_VERSION_CODE: ${{ vars.ANDROID_PREVIOUS_VERSION_CODE }}
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$(git rev-parse "$GITHUB_REF^{commit}")" refs/remotes/origin/main
@@ -144,42 +159,35 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          set -euo pipefail
-          : "${ANDROID_KEYSTORE_BASE64:?Missing signing keystore}"
-          : "${ANDROID_KEYSTORE_PASSWORD:?Missing keystore password}"
-          : "${ANDROID_KEY_ALIAS:?Missing signing key alias}"
-          : "${ANDROID_KEY_PASSWORD:?Missing signing key password}"
-          umask 077
-          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/zolfpl-signing.jks"
-          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
-          unset ANDROID_KEYSTORE_BASE64
-          ./gradlew --no-daemon :app:assembleRelease
+        run: bash ../scripts/build-signed-android.sh
       - name: Verify APK signature, identity and checksum
         env:
           EXPECTED_CERT: ${{ vars.ANDROID_CERT_SHA256 }}
           APK_NAME: ${{ steps.meta.outputs.apk }}
-          APP_VERSION: ${{ steps.meta.outputs.version }}
-          APP_CODE: ${{ steps.meta.outputs.code }}
+          VERSION_FLOOR: ${{ steps.meta.outputs.version_floor }}
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/$BUILD_TOOLS"
           mkdir -p dist/release
           apk="dist/release/$APK_NAME"
           cp android/app/build/outputs/apk/release/app-release.apk "$apk"
-          actual_cert=$("$sdk/apksigner" verify --verbose --print-certs "$apk" | awk -F': ' '/certificate SHA-256 digest:/ { print tolower($2) }')
+          "$sdk/aapt2" dump badging "$apk" | node scripts/check-apk-identity.mjs release "$VERSION_FLOOR"
+          signing_info=$("$sdk/apksigner" verify --verbose --print-certs "$apk")
+          if grep -Eq '^Signer #[0-9]+ certificate DN:.*CN=Android Debug(,|$)' <<< "$signing_info"; then
+            echo 'An Android debug certificate cannot sign a production release' >&2
+            exit 1
+          fi
+          actual_cert=$(awk -F': ' '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print tolower($2) }' <<< "$signing_info")
           expected=$(printf '%s' "$EXPECTED_CERT" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
-          [[ "$expected" =~ ^[0-9a-f]{64}$ && "$actual_cert" == "$expected" ]]
-          badging=$("$sdk/aapt2" dump badging "$apk")
-          grep -F "package: name='com.zolfpl.app' versionCode='$APP_CODE' versionName='$APP_VERSION'" <<< "$badging"
+          [[ "$expected" =~ ^[0-9a-f]{64}$ && "$actual_cert" == "$expected" ]] || { echo 'Release signer does not match ANDROID_CERT_SHA256' >&2; exit 1; }
           node scripts/make-update-manifest.mjs "$apk" dist/release/zolfpl-update.json "$expected"
-          (cd dist/release && sha256sum --check "$APK_NAME.sha256")
+          (cd dist/release && sha256sum --check --strict SHA256SUMS.txt)
       - name: Publish verified artifacts to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           APK_NAME: ${{ steps.meta.outputs.apk }}
         run: |
-          gh release create "$RELEASE_TAG" "dist/release/$APK_NAME" "dist/release/$APK_NAME.sha256" dist/release/zolfpl-update.json \
+          gh release create "$RELEASE_TAG" "dist/release/$APK_NAME" dist/release/SHA256SUMS.txt \
+            "dist/release/$APK_NAME.sha256" dist/release/zolfpl-update.json \
             --verify-tag --title "ZolFPL $RELEASE_TAG" --generate-notes --latest

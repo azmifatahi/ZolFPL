@@ -207,6 +207,7 @@ test('release scripts publish a reproducible checksum file and reject version or
   await exec('make-update-manifest', apk, manifest, checksum);
   const expectedHash = createHash('sha256').update(sampleBytes).digest('hex');
   assert.equal(await readFile(`${apk}.sha256`, 'utf8'), `${expectedHash}  ${current.apk}\n`);
+  assert.equal(await readFile(join(dir, 'SHA256SUMS.txt'), 'utf8'), `${expectedHash}  ${current.apk}\n`);
   const metadata = JSON.parse(await readFile(manifest, 'utf8'));
   assert.equal(metadata.sha256, expectedHash);
   assert.equal(metadata.applicationId, 'com.zolfpl.app');
