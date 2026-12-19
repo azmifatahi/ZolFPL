@@ -4,6 +4,7 @@ import { type Plan } from './domain/analysis';
 import { LocaleProvider, useLocale } from './components/Locale';
 import { FplSync } from './components/FplSync';
 import { PlayerDialog } from './components/PlayerCards';
+import { UpdateDialog } from './components/UpdateDialog';
 import { go, Shell, useRoute } from './components/Shell';
 import { Button, Toast } from './components/ui';
 import { Access } from './screens/Access';
@@ -40,6 +41,15 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
   const { t, lang } = useLocale();
   const { data, snapshot, demo, setDemo, refresh, refreshing, failed } = useDataset();
   const updates = useUpdates();
+  const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
+  const promptedRelease = useRef<string | null>(null);
+  useEffect(() => {
+    const version = updates.state === 'available' ? updates.release?.version : null;
+    if (version && promptedRelease.current !== version) {
+      promptedRelease.current = version;
+      setUpdatePromptOpen(true);
+    }
+  }, [updates.state, updates.release]);
   const route = useRoute();
   // This is navigation state only. Neither a browser handoff nor an entry lookup creates an FPL session.
   const [access, setAccess] = useState<{ published: PublishedTeam | null } | null>(null);
@@ -135,6 +145,7 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
       toggleTheme={toggleTheme} toggleLanguage={toggleLanguage} update={updates}
       enterGuest={() => { if (route === 'published') go('home'); setAccess({ published: null }); }}
       enterTeam={published => { go('published'); setAccess({ published }); }} />
+    {updatePromptOpen && <UpdateDialog update={updates} close={() => setUpdatePromptOpen(false)} />}
     {toast && <Toast message={toast.text} tone={toast.tone} onDismiss={() => setToast(null)} />}
   </>;
   return <Shell route={route} dark={prefs.theme === 'dark'} round={next} reminders={prefs.reminders} availableUpdate={updates.state === 'available'}
@@ -153,6 +164,7 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
     {storageStatus === 'ready' && route === 'assistant' && <Assistant key={workspaceSeason} data={data} round={next} squad={work.working} rules={rules} setRules={setRules} approve={approve} onPlayer={setPeek} prepared={!!prepId && prepId === work.prepared} />}
     {route === 'settings' && <Settings data={data} prefs={prefs} setPrefs={setPrefs} squad={work.working} workspaces={all} workspaceReady={storageStatus === 'ready'} onSync={merge} leave={leave} update={updates} notify={notify} />}
     {modalPlayer && <PlayerDialog data={data} p={modalPlayer} round={round?.id} close={() => setPeek(null)} />}
+    {updatePromptOpen && <UpdateDialog update={updates} close={() => setUpdatePromptOpen(false)} />}
     {toast && <Toast message={toast.text} tone={toast.tone} onDismiss={() => setToast(null)} />}
   </Shell>;
 }
