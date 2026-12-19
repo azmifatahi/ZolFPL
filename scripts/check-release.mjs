@@ -19,11 +19,9 @@ for (const old of oldTags) {
   if (code <= oldCode) throw new Error(`Release ${tag} must be newer than published tag ${old}.`);
   if (oldCode > previousCode) { previous = old; previousCode = oldCode; }
 }
-// The public release list cannot attest to an older APK distributed outside GitHub.
+// ANDROID_VERSION_FLOOR preserves upgrade order even when an older GitHub Release was deleted.
+// Set this optional value only if an APK newer than that known baseline was distributed elsewhere.
 const installed = process.env.ANDROID_PREVIOUS_VERSION_CODE;
-if (process.env.GITHUB_REF_NAME && !previous && !installed) {
-  throw new Error('Set ANDROID_PREVIOUS_VERSION_CODE to the old APK versionCode, or 0 only for the first-ever distribution.');
-}
 if (installed && (!/^(0|[1-9]\d{0,9})$/.test(installed) || Number(installed) > MAX_VERSION_CODE)) {
   throw new Error('ANDROID_PREVIOUS_VERSION_CODE must be an Android versionCode (or 0 for no preceding APK).');
 }

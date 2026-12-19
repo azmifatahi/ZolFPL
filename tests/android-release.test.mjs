@@ -11,7 +11,7 @@ const runNode = (script, args = [], options = {}) => spawnSync(process.execPath,
   encoding: 'utf8', env: { PATH: process.env.PATH, ...options.env }, input: options.input,
 });
 
-test('release tag validation requires an explicit previous APK code when no stable release exists', async t => {
+test('release tag validation preserves the known prior app version when old GitHub Releases are deleted', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'zolfpl-release-floor-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { version, tag, code } = await packageVersion();
@@ -27,9 +27,8 @@ test('release tag validation requires an explicit previous APK code when no stab
   assert.equal(valid.status, 0, valid.stderr);
   assert.match(valid.stdout, new RegExp(`Android versionCode ${code}`));
   assert.match(await readFile(ghOutput, 'utf8'), new RegExp(`^version_floor=${ANDROID_VERSION_FLOOR}$`, 'm'));
-  assert.notEqual(check(undefined).status, 0);
-  assert.match(check(undefined).stderr, /Set ANDROID_PREVIOUS_VERSION_CODE/);
-  assert.equal(check('0').status, 0); // Only when it is the first-ever distribution.
+  assert.equal(check(undefined).status, 0); // The known 1.0.2 floor still applies after its release is deleted.
+  assert.equal(check('0').status, 0); // An explicit lower floor cannot reduce the repository's known baseline.
   assert.match(check(String(code)).stderr, /must use a versionCode higher/);
   assert.match(check(String(code + 1)).stderr, /must use a versionCode higher/);
   assert.match(check('1.0.0').stderr, /must be an Android versionCode/);

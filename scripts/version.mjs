@@ -9,8 +9,8 @@ export function androidVersion(version) {
   if (code < 1 || code > MAX_VERSION_CODE) throw new Error('Android versionCode is out of range.');
   return code;
 }
-// The preceding version in this project's Android release line, even before a stable GitHub Release exists.
-export const ANDROID_VERSION_FLOOR = androidVersion('1.0.1');
+// The last previously distributed app version. This remains authoritative even if its GitHub Release is deleted.
+export const ANDROID_VERSION_FLOOR = androidVersion('1.0.2');
 
 export async function packageVersion() {
   const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
