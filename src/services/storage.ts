@@ -3,6 +3,7 @@ import { defaultRules, emptySquad, type Draft, type Lang, type Rules, type Squad
 import { demoSquad } from '../domain/demo';
 
 const prefix = 'zolfpl.v1.';
+export const WORKSPACES_LEGACY_KEY = prefix + 'workspaces';
 export function load<T>(key: string, fallback: T): T {
   try { const raw = localStorage.getItem(prefix + key); return raw == null ? fallback : JSON.parse(raw) as T; }
   catch { return fallback; }

@@ -22,6 +22,8 @@ export interface NativeTools {
   checkUpdate(): Promise<{ release: import('./updates').Release | null }>;
   installUpdate(options: { url: string; sha256: string; versionCode: number; size: number }): Promise<void>;
   addListener(event: 'updateProgress', listener: (event: { percent: number }) => void): Promise<PluginListenerHandle>;
+  readWorkspace(): Promise<{ record?: { revision: string; value: string } }>;
+  writeWorkspace(options: { value: string; previous: string | null }): Promise<{ revision: string }>;
   storeVaultKey(options: { key: string }): Promise<void>;
   readVaultKey(): Promise<{ key?: string }>;
   forgetVaultKey(): Promise<void>;

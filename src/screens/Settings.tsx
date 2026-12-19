@@ -14,9 +14,9 @@ import { RulesFields } from './Assistant';
 const Head = ({ icon, title, sub, trailing }: { icon: ReactNode; title: string; sub?: string; trailing?: ReactNode }) => <div className="card-heading"><div className="heading-glyph">{icon}</div><div><h2>{title}</h2>{sub && <p>{sub}</p>}</div>{trailing && <div className="card-link">{trailing}</div>}</div>;
 const Setting = ({ icon, label, detail, action }: { icon: ReactNode; label: string; detail?: string; action: ReactNode }) => <div className="setting-row"><span className="setting-icon">{icon}</span><div><strong>{label}</strong>{detail && <p>{detail}</p>}</div>{action}</div>;
 
-export function Settings({ data, round, prefs, setPrefs, squad, workspaces, onSync, onImport, update, notify }: {
-  data: Dataset; round: Round | null; prefs: Preferences; setPrefs: (val: Preferences) => void; squad: Squad; workspaces: Workspaces;
-  onSync: (val: Vault) => void; onImport: (val: Squad, label: string) => void; update: UpdateModel; notify: (msg: string, tone?: 'success' | 'warn') => void;
+export function Settings({ data, round, prefs, setPrefs, squad, workspaces, workspaceReady, onSync, onImport, update, notify }: {
+  data: Dataset; round: Round | null; prefs: Preferences; setPrefs: (val: Preferences) => void; squad: Squad; workspaces: Workspaces; workspaceReady: boolean;
+  onSync: (val: Vault) => Promise<boolean>; onImport: (val: Squad, label: string) => Promise<boolean>; update: UpdateModel; notify: (msg: string, tone?: 'success' | 'warn') => void;
 }) {
   const { t, lang } = useLocale();
   const [permissionBusy, setPermissionBusy] = useState(false);
@@ -39,7 +39,7 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, onSy
     setPrefs({ ...prefs, reminders: true }); notify(t('تذكيرات الديدلاين اتفعّلت.', 'Deadline reminders enabled.'));
   };
   const importPicks = async () => {
-    if (data.mode !== 'live' || importing) return;
+    if (data.mode !== 'live' || importing || !workspaceReady) return;
     setImporting(true); setImportError('');
     try {
       const id = Number(entry);
@@ -48,7 +48,8 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, onSy
       const value = cost(squad, data.players);
       squad.budget = Math.max(1000, value + Math.max(0, published.bank ?? 0));
       if (validateSquad(squad, data, true)) throw new Error('Public squad does not match data');
-      onImport(squad, `${gameweek(gw, lang)} · #${id}`); setAccountOpen(false);
+      if (!await onImport(squad, `${gameweek(gw, lang)} · #${id}`)) return;
+      setAccountOpen(false);
       notify(t('اتحفظ الفريق المنشور كمرجع للمقارنة.', 'Public team saved as your comparison reference.'));
     } catch (e) {
       setImportError(e instanceof ApiError && e.status === 404 ? t('تشكيلة هذه الجولة ليست منشورة. تأكّد من الرقم أو اختَر جولة أقدم.', 'Picks are not published for this entry and round. Check the ID or try an older gameweek.')
@@ -96,7 +97,7 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, onSy
           <p className="settings-copy">{t('سجّل الدخول على الموقع الرسمي في متصفح آمن. استورد التشكيلة المنشورة برقم الفريق، وطبّق قراراتك في FPL بنفسك.', 'Sign in directly on the official website in a secure browser. Import published picks by team ID and apply any decisions yourself on FPL.')}</p>
           <div className="inline-actions"><Button onClick={openFpl}>{t('افتح FPL الرسمي', 'Open official FPL')}<ExternalLink size={15} /></Button><Button variant="outline" onClick={() => { setGw(data.rounds.find(r => r.current)?.id ?? round?.id ?? 1); setImportError(''); setAccountOpen(true); }}>{t('استيراد فريق منشور', 'Import published team')}</Button></div>
         </section>
-        <CloudSettings workspaces={workspaces} onSync={onSync} notify={notify} />
+        <CloudSettings ready={workspaceReady} workspaces={workspaces} onSync={onSync} notify={notify} />
         <section className="card settings-card"><Head icon={<CloudDownload size={21} />} title={t('تحديثات التطبيق', 'App updates')} sub={t('إصدارات موقّعة من GitHub', 'Signed GitHub releases')} trailing={<Badge tone="neutral" ><span dir="ltr">v{update.version}</span></Badge>} />
           <p className="settings-copy" role="status">{updateCopy}</p>
           <div className="inline-actions">
@@ -128,7 +129,7 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, onSy
   </div>;
 }
 
-function CloudSettings({ workspaces, notify, onSync }: { workspaces: Workspaces; notify: (msg: string, tone?: 'success' | 'warn') => void; onSync: (val: Vault) => void }) {
+function CloudSettings({ ready, workspaces, notify, onSync }: { ready: boolean; workspaces: Workspaces; notify: (msg: string, tone?: 'success' | 'warn') => void; onSync: (val: Vault) => Promise<boolean> }) {
   const { t } = useLocale();
   const [available, setAvailable] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
@@ -142,7 +143,10 @@ function CloudSettings({ workspaces, notify, onSync }: { workspaces: Workspaces;
     setBusy(true); setResponse('');
     try {
       const result = await syncCloud(key.trim(), fromWorkspaces(workspaces));
-      onSync(result);
+      if (!await onSync(result)) {
+        setResponse(t('تم تحديث النسخة السحابية، لكن لم تُحفظ على الجهاز. أعد المزامنة بعد فتح التخزين المشفّر.', 'Cloud sync completed, but the device save failed. Open encrypted storage and sync again.'));
+        return;
+      }
       if (isAndroid) await nativeTools.storeVaultKey({ key: key.trim() }).catch(() => notify(t('تمت المزامنة، لكن لم نتمكن من حفظ المفتاح في مخزن أندرويد.', 'Synced, but the key could not be saved in Android secure storage.'), 'warn'));
       setOpen(false); notify(t('تمت مزامنة المسودات المشفّرة.', 'Encrypted drafts synced.'));
     } catch { setResponse(t('فشلت المزامنة. تأكّد من المفتاح واتصال الخادم، وحاول مرة ثانية.', 'Sync failed. Check the key and server connection, then retry.')); }
@@ -157,7 +161,7 @@ function CloudSettings({ workspaces, notify, onSync }: { workspaces: Workspaces;
   return <section className="card settings-card"><Head icon={<Cloud size={21} />} title={t('مزامنة المسودات', 'Draft sync')} sub={t('نسخ احتياطي مشفّر من طرف لطرف', 'End-to-end encrypted backups')} trailing={<Badge tone={available ? 'mint' : 'neutral'} dot>{available ? t('متاحة', 'Available') : available == null ? t('فحص', 'Checking') : t('محلي فقط', 'Local only')}</Badge>} />
     <p className="settings-copy">{available ? t('استخدم مفتاح الاسترداد نفسه على أجهزتك لمزامنة المسودات يدوياً؛ الخادم لا يرى أسماءها أو محتواها.', 'Use the same recovery key on your devices to sync manually. The server cannot read draft names or contents.')
       : t('المسودات محفوظة محلياً. يلزم خادم ZolFPL مهيأ لتفعيل النسخ السحابي.', 'Your drafts are saved locally. Configure a ZolFPL server to enable cloud backups.')}</p>
-    <Button variant="outline" disabled={!available} onClick={() => { setResponse(''); setOpen(true); }}><LockKeyhole size={16} />{t('إدارة المزامنة', 'Manage sync')}</Button>
+    <Button variant="outline" disabled={!available || !ready} onClick={() => { setResponse(''); setOpen(true); }}><LockKeyhole size={16} />{t('إدارة المزامنة', 'Manage sync')}</Button>
     {open && <Dialog title={t('مزامنة المسودات المشفّرة', 'Encrypted draft sync')} subtitle={t('احتفظ بمفتاح الاسترداد خارج التطبيق. لا يمكن استرجاعه إذا ضاع.', 'Keep your recovery key somewhere safe. It cannot be reset if lost.')} close={() => !busy && setOpen(false)}>
       <label className="field">{t('مفتاح الاسترداد', 'Recovery key')}<input dir="ltr" type="password" value={key} autoComplete="off" maxLength={64} onChange={e => setKey(e.target.value)} placeholder={t('الصق مفتاحك أو أنشئ واحداً', 'Paste your key or generate one')} /></label>
       <div className="inline-actions cloud-key-actions">

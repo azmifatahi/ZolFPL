@@ -335,6 +335,26 @@ public final class ZolToolsPlugin extends Plugin {
         return signatures == null ? new HashSet<>() : new HashSet<>(Arrays.asList(signatures));
     }
 
+    @PluginMethod
+    public void readWorkspace(PluginCall call) {
+        IO.execute(() -> {
+            try {
+                JSONObject record = DeviceWorkspace.read(getContext());
+                call.resolve(record == null ? new JSObject() : new JSObject().put("record", record));
+            } catch (Exception e) { call.reject("Could not open the device workspace", "WORKSPACE_FAILED"); }
+        });
+    }
+
+    @PluginMethod
+    public void writeWorkspace(PluginCall call) {
+        String value = call.getString("value"), previous = call.getString("previous");
+        IO.execute(() -> {
+            try { call.resolve(new JSObject().put("revision", DeviceWorkspace.write(getContext(), value, previous))); }
+            catch (DeviceWorkspace.Conflict e) { call.reject("Device workspace changed in another session", "WORKSPACE_CONFLICT"); }
+            catch (Exception e) { call.reject("Could not save the device workspace", "WORKSPACE_FAILED"); }
+        });
+    }
+
     private SharedPreferences vault() { return getContext().getSharedPreferences("zolfpl-vault", Context.MODE_PRIVATE); }
     private SecretKey getVaultKey(boolean create) throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");

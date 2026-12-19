@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
@@ -40,15 +40,32 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run android:sync
-      - run: sdkmanager 'platforms;android-35' "build-tools;$BUILD_TOOLS"
+      - name: Install Android API 35 and build tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
       - name: Compile debug APK
         working-directory: android
-        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+        run: |
+          set -euo pipefail
+          if ! ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest > "$RUNNER_TEMP/android-gradle.log" 2>&1; then
+            cat "$RUNNER_TEMP/android-gradle.log"
+            details=$(tail -65 "$RUNNER_TEMP/android-gradle.log" | cut -c1-260)
+            details=${details//%/%25}
+            details=${details//$'\n'/%0A}
+            details=${details//$'\r'/%0D}
+            echo "::error title=Android build failed::$details"
+            exit 1
+          fi
+          tail -20 "$RUNNER_TEMP/android-gradle.log"
       - name: Upload installable test APK
         uses: actions/upload-artifact@v4
         with:
           name: ZolFPL-Android-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
           retention-days: 21
 
@@ -75,7 +92,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: ${{ env.JAVA_VERSION }}
@@ -107,7 +124,11 @@ jobs:
           fi
       - run: npm ci
       - run: npm run android:sync
-      - run: sdkmanager 'platforms;android-35' "build-tools;$BUILD_TOOLS"
+      - name: Install Android API 35 and build tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
       - name: Sign release with the persistent keystore
         working-directory: android
         env:

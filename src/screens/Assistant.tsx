@@ -33,12 +33,13 @@ export function RulesFields({ data, squad, rules, set }: { data: Dataset; squad:
 
 export function Assistant({ data, round, squad, rules, setRules, approve, onPlayer, prepared }: {
   data: Dataset; round: Round | null; squad: Squad; rules: Rules; setRules: (rules: Rules) => void;
-  approve: (plan: Plan) => boolean; onPlayer: (id: number) => void; prepared: boolean;
+  approve: (plan: Plan) => Promise<boolean>; onPlayer: (id: number) => void; prepared: boolean;
 }) {
   const { t, lang, team, player, issue } = useLocale();
   const [review, setReview] = useState(false);
   const [settings, setSettings] = useState(false);
   const [approved, setApproved] = useState(false);
+  const [saving, setSaving] = useState(false);
   const validation = validateSquad(squad, data, true);
   const plan = useMemo(() => round ? makePlan(data, squad, round.id, rules) : null, [data, squad, round, rules]);
   const chips = useMemo(() => round && !validation ? chipWindows(data, squad, round.id) : [], [data, squad, round, validation]);
@@ -96,7 +97,7 @@ export function Assistant({ data, round, squad, rules, setRules, approve, onPlay
       <div className="info-block"><Info size={20} /><div><strong>{t('اعتماد محلي فقط', 'Local approval only')}</strong><p>{t('نحفظ التشكيلة والتبديلات هنا. طبّق الخطة في موقع FPL قبل الديدلاين. التطبيق لا يغيّر حسابك.', 'The squad and plan stay here. Apply any changes yourself on FPL before the deadline.')}</p></div></div>
       <div className="detail-row"><span>{t('التبديلات', 'Transfers')}</span><strong>{plan.transfers.length}</strong></div><div className="detail-row"><span>{t('الكابتن', 'Captain')}</span><strong>{player(plan.lineup.captain)}</strong></div>
       <div className="dialog-actions">{approved ? <><Button onClick={() => { setReview(false); go('drafts'); }}>{t('شوف المسودة', 'View draft')}<Arrow /></Button><Button variant="outline" onClick={openFpl}>{t('افتح FPL للتنفيذ', 'Open FPL to apply')}<ExternalLink size={16} /></Button></>
-        : <Button onClick={() => { if (approve(plan)) setApproved(true); }}><Check size={17} />{t('اعتمد واحفظ المسودة', 'Approve and save draft')}</Button>}</div>
+        : <Button disabled={saving} onClick={async () => { setSaving(true); try { if (await approve(plan)) setApproved(true); } finally { setSaving(false); } }}><Check size={17} />{t('اعتمد واحفظ المسودة', 'Approve and save draft')}</Button>}</div>
     </Dialog>}
   </div>;
 }
