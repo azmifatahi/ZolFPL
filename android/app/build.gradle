@@ -1,0 +1,78 @@
+import groovy.json.JsonSlurper
+
+apply plugin: 'com.android.application'
+
+def version = new JsonSlurper().parse(rootProject.file('../package.json')).version as String
+if (!(version ==~ /(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})/)) {
+    throw new GradleException('package.json must contain a stable major.minor.patch version.')
+}
+def parts = version.split(/\./).collect { it.toLong() }
+def code = parts[0] * 1_000_000L + parts[1] * 1_000L + parts[2]
+if (code < 1 || code > 2_100_000_000L) throw new GradleException('Android versionCode out of range.')
+
+def keyPath = System.getenv('ANDROID_KEYSTORE_PATH')
+def keyStorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def keyAliasName = System.getenv('ANDROID_KEY_ALIAS')
+def aliasPassword = System.getenv('ANDROID_KEY_PASSWORD')
+def signedRelease = keyPath && keyStorePassword && keyAliasName && aliasPassword
+
+android {
+    namespace 'com.zolfpl.app'
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId 'com.zolfpl.app'
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode code.toInteger()
+        versionName version
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    androidResources {
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+    }
+    signingConfigs {
+        if (signedRelease) {
+            release {
+                storeFile file(keyPath)
+                storePassword keyStorePassword
+                keyAlias keyAliasName
+                keyPassword aliasPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signedRelease) signingConfig signingConfigs.release
+        }
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    if (!signedRelease && graph.allTasks.any { it.project == project && it.name in ['packageRelease', 'bundleRelease', 'assembleRelease'] }) {
+        throw new GradleException('Release signing requires ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD.')
+    }
+}
+
+repositories {
+    flatDir { dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs' }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'androidx.work:work-runtime:2.10.1'
+    androidTestImplementation "androidx.test.ext:junit:$androidxJUnitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
