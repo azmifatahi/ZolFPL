@@ -15,6 +15,7 @@ export async function openExternal(url: string) {
   } else window.open(parsed.href, '_blank', 'noopener,noreferrer');
 }
 export const openFpl = () => { void openExternal(OFFICIAL_FPL); };
+export const openFinalFpl = (transfers = false) => { void openExternal(OFFICIAL_FPL + (transfers ? 'transfers' : 'my-team')); };
 
 export interface NativeTools {
   syncReminders(options: { enabled: boolean; lang: string; offsets: number[]; plan: number; captured: number; events: { id: number; deadline: number }[] }): Promise<{ exact: boolean }>;

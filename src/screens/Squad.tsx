@@ -8,7 +8,7 @@ import { PlayerDialog, PlayerPicker } from '../components/PlayerCards';
 import { go, routeHref } from '../components/Shell';
 import { Arrow, Badge, Button, Crest, Dialog, Empty, IconButton } from '../components/ui';
 import { type Workspace } from '../services/storage';
-import { openFpl } from '../services/platform';
+import { openFinalFpl } from '../services/platform';
 import { saveDraft } from '../services/workspace';
 
 export type UpdateWork = (patch: (work: Workspace) => Workspace) => Promise<boolean>;
@@ -143,7 +143,7 @@ export function Squad({ data, round, work, update, notify, draftsMode = false }:
     {saving && <Dialog title={t('احفظ تشكيلتك كمسودة', 'Save squad as a draft')} subtitle={t('لن تتغيّر تشكيلتك على حساب FPL.', 'This does not change your official FPL squad.')} close={() => setSaving(false)}>
       <form onSubmit={e => { e.preventDefault(); save(active?.id ?? null); }}><label className="field">{t('اسم المسودة', 'Draft name')}<input required maxLength={72} value={name} onChange={e => setName(e.target.value)} /></label>
         {error && <p className="ink-error" role="alert">{error}</p>}
-        <div className="dialog-actions"><Button type="submit"><Bookmark size={17} />{active ? t('حدّث المسودة', 'Update draft') : t('احفظ', 'Save')}</Button>{active && <Button variant="outline" onClick={() => save(null)}>{t('احفظ كنسخة جديدة', 'Save a new copy')}</Button>}</div>
+        <div className="dialog-actions"><Button type="submit" disabled={writing}><Bookmark size={17} />{active ? t('حدّث المسودة', 'Update draft') : t('احفظ', 'Save')}</Button>{active && <Button variant="outline" disabled={writing} onClick={() => save(null)}>{t('احفظ كنسخة جديدة', 'Save a new copy')}</Button>}</div>
       </form>
     </Dialog>}
     {compare && work.baseline && <DraftCompare data={data} draft={compare} baseline={work.baseline} round={round} close={() => setCompare(null)} />}
@@ -152,7 +152,7 @@ export function Squad({ data, round, work, update, notify, draftsMode = false }:
       {reviewPlan.plan.transfers.map(change => <div className="detail-row" key={change.out}><strong>{player(findPlayer(data, change.out))} → {player(findPlayer(data, change.in))}</strong><Badge tone={change.hit ? 'sand' : 'mint'}>{change.hit ? '−4' : t('حر', 'Free')}</Badge></div>)}
       {!reviewPlan.plan.transfers.length && <p>{t('الخطة لا تقترح تبديلات.', 'No transfers were suggested.')}</p>}
       <div className="detail-row"><span>{t('الكابتن / النائب', 'Captain / vice captain')}</span><strong>{player(findPlayer(data, reviewPlan.captain ?? 0))} / {player(findPlayer(data, reviewPlan.vice ?? 0))}</strong></div>
-      <div className="dialog-actions"><Button variant="outline" onClick={openFpl}>{t('افتح FPL للتنفيذ', 'Open FPL to apply')}<ExternalLink size={16} /></Button></div>
+      <div className="dialog-actions"><Button variant="outline" onClick={() => openFinalFpl(!!reviewPlan.plan?.transfers.length)}>{t('افتح FPL للتنفيذ', 'Open FPL to apply')}<ExternalLink size={16} /></Button></div>
     </Dialog>}
     {del && <Dialog title={t('حذف المسودة؟', 'Delete this draft?')} subtitle={del.name} close={() => setDelete(null)}>
       <p>{t('ستُحذف الخطة من قائمة المسودات، وتبقى تشكيلتك قيد العمل كما هي.', 'This removes the draft, not your working squad.')}</p>

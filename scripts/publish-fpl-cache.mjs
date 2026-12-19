@@ -6,7 +6,9 @@ import { encodeSnapshot } from '../server/fpl-cache.mjs';
 try {
   const data = await createSources({ config: { FPL_SOURCE: 'official' } }).snapshot();
   await writeFile(process.argv[2], encodeSnapshot(data), 'utf8');
-  console.log(`Captured ${data.elements.length} public players and ${data.fixtures.length} fixtures at ${new Date(data.updated).toISOString()}.`);
+  const summary = `Captured ${data.elements.length} public players and ${data.fixtures.length} fixtures at ${new Date(data.updated).toISOString()}.`;
+  console.log(summary);
+  if (process.env.GITHUB_ACTIONS) console.log(`::notice title=Official FPL snapshot verified::${summary}`);
 } catch (error) {
   // Report only the public upstream status, not URLs, bodies, or headers from the provider.
   const reason = error?.cause?.message?.match(/^Upstream HTTP \d{3}$/)?.[0] ?? 'network, timeout, or invalid data';

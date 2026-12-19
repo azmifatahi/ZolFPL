@@ -6,7 +6,7 @@ import { Pitch } from '../components/Pitch';
 import { useLocale } from '../components/Locale';
 import { go } from '../components/Shell';
 import { Arrow, Badge, Button, Crest, Dialog, Empty } from '../components/ui';
-import { openFpl } from '../services/platform';
+import { openFinalFpl } from '../services/platform';
 
 export function RulesFields({ data, squad, rules, set }: { data: Dataset; squad: Squad; rules: Rules; set: (r: Rules) => void }) {
   const { t, player } = useLocale();
@@ -57,7 +57,7 @@ export function Assistant({ data, round, squad, rules, setRules, approve, onPlay
       <Button variant="outline" onClick={() => setSettings(v => !v)}><LockKeyhole size={17} />{t('قواعد الخطة', 'Plan rules')}<ChevronDown size={15} /></Button></header>
     <section className="assistant-banner"><div className="assistant-banner-icon"><Bot size={28} /></div><div><div className="hero-kicker-copy">{round ? gameweek(round.id, lang) : t('محرك تحليل ZolFPL', 'ZolFPL analysis engine')}</div>
       <h2>{t('خطّة الجولة', 'Gameweek plan')}</h2><p>{t('الفورم، صعوبة الخصم، الجاهزية والميزانية — في توصية واحدة.', 'Form, fixture difficulty, availability and budget in one recommendation.')}</p></div><Badge tone="sand" dot>{rules.mode === 'review' ? t('مراجعة يدوية', 'Manual review') : t('مسودة تلقائية', 'Auto-draft')}</Badge></section>
-    <div className="inline-actions"><Button variant="outline" onClick={openFpl}>{t('افتح FPL للاعتماد النهائي', 'Open FPL to finalize')}<ExternalLink size={16} /></Button></div>
+    <div className="inline-actions"><Button variant="outline" onClick={() => openFinalFpl(data.mode !== 'demo' && !!plan?.transfers.length)}>{t('افتح FPL للاعتماد النهائي', 'Open FPL to finalize')}<ExternalLink size={16} /></Button></div>
     {settings && <section className="card settings-card"><div className="card-heading"><div className="heading-glyph"><ShieldCheck size={20} /></div><div><h2>{t('اضبط قواعد مساعد زول', 'Configure Zol Assistant')}</h2><p>{t('التغييرات تُحفظ مباشرة.', 'Your changes are saved immediately.')}</p></div></div><RulesFields data={data} squad={squad} rules={rules} set={setRules} /></section>}
     {(data.mode === 'stale' || data.mode === 'demo') && <div className="notice"><Info size={18} /><p>{data.mode === 'demo' ? t('هذه التوصيات مبنية على بيانات تجريبية للشرح.', 'These recommendations use illustrative demo data.') : t('التوصيات مبنية على آخر نسخة مخزّنة؛ راجع أحدث الجاهزية قبل القرار.', 'Recommendations use a cached snapshot. Check the latest availability before acting.')}</p></div>}
     {prepared && <div className="notice"><BadgeCheck size={19} /><div><strong>{t('تشكيلتك جاهزة للمراجعة', 'Your draft is ready to review')}</strong><p>{t('المسودة التلقائية متاحة في قائمة المسودات.', 'The automatic draft is available under Drafts.')}</p></div><Button variant="outline" onClick={() => go('drafts')}>{t('المسودات', 'Drafts')}</Button></div>}
@@ -96,7 +96,7 @@ export function Assistant({ data, round, squad, rules, setRules, approve, onPlay
     {round && plan && review && <Dialog title={approved ? t('تشكيلتك جاهزة يا زول!', 'Your draft is ready!') : t('اعتماد خطة الجولة', 'Approve the gameweek plan')} subtitle={gameweek(round.id, lang)} close={() => setReview(false)}>
       <div className="info-block"><Info size={20} /><div><strong>{t('اعتماد محلي فقط', 'Local approval only')}</strong><p>{t('نحفظ التشكيلة والتبديلات هنا. طبّق الخطة في موقع FPL قبل الديدلاين. التطبيق لا يغيّر حسابك.', 'The squad and plan stay here. Apply any changes yourself on FPL before the deadline.')}</p></div></div>
       <div className="detail-row"><span>{t('التبديلات', 'Transfers')}</span><strong>{plan.transfers.length}</strong></div><div className="detail-row"><span>{t('الكابتن', 'Captain')}</span><strong>{player(plan.lineup.captain)}</strong></div>
-      <div className="dialog-actions">{approved ? <><Button onClick={() => { setReview(false); go('drafts'); }}>{t('شوف المسودة', 'View draft')}<Arrow /></Button><Button variant="outline" onClick={openFpl}>{t('افتح FPL للتنفيذ', 'Open FPL to apply')}<ExternalLink size={16} /></Button></>
+      <div className="dialog-actions">{approved ? <><Button onClick={() => { setReview(false); go('drafts'); }}>{t('شوف المسودة', 'View draft')}<Arrow /></Button><Button variant="outline" onClick={() => openFinalFpl(!!plan?.transfers.length)}>{t('افتح FPL للتنفيذ', 'Open FPL to apply')}<ExternalLink size={16} /></Button></>
         : <Button disabled={saving} onClick={async () => { setSaving(true); try { if (await approve(plan)) setApproved(true); } finally { setSaving(false); } }}><Check size={17} />{t('اعتمد واحفظ المسودة', 'Approve and save draft')}</Button>}</div>
     </Dialog>}
   </div>;

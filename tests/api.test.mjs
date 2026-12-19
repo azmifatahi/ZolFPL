@@ -1,10 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createApi } from '../server/api.mjs';
+import { CACHE_TAG, CACHE_MAX_AGE, encodeSnapshot, decodeSnapshot } from '../server/fpl-cache.mjs';
 import { cachedSources, createSources } from '../server/sources.mjs';
 import { androidVersion, packageVersion } from '../scripts/version.mjs';
 
@@ -115,4 +119,105 @@ test('release code bumps monotonically across minor and major versions', async (
   assert.throws(() => androidVersion('1.2.3-rc.1'));
   const pkg = await packageVersion();
   assert.equal(pkg.tag, `v${pkg.version}`);
+});
+
+
+const mirrorUrl = `https://api.github.com/repos/azmifatahi/ZolFPL/releases/tags/${CACHE_TAG}`;
+const sample = now => ({ updated: now, stale: false, events: [{ id: 1, deadline_time: '2026-08-14T17:30:00Z' }],
+  teams: Array.from({ length: 20 }, (_, i) => ({ id: i + 1, name: `CLUB ${i + 1}` })),
+  elements: [{ id: 1, team: 1, web_name: 'Sample', now_cost: 85 }], fixtures: [{ id: 1, event: 1, team_h: 1, team_a: 2 }] });
+
+test('public mirror keeps its original timestamp, is never live, and expires', () => {
+  const now = Date.now();
+  const feed = sample(now - 200_000);
+  const body = encodeSnapshot(feed, now);
+  const recovered = decodeSnapshot(body, now);
+  assert.equal(recovered.updated, feed.updated);
+  assert.equal(recovered.stale, true);
+  assert.equal(recovered.source, 'github');
+  assert.deepEqual(recovered.elements, feed.elements);
+  assert.throws(() => decodeSnapshot(body, feed.updated + CACHE_MAX_AGE + 1), /expired/);
+  assert.throws(() => decodeSnapshot('invalid release notes', now));
+  assert.throws(() => encodeSnapshot({ ...feed, stale: true }, now));
+});
+
+test('official provider cooldown allows a GitHub fallback; official-only and demo modes never use it', async () => {
+  const calls = [];
+  const feed = sample(Date.now() - 300_000);
+  const fetcher = async (url, options) => {
+    calls.push(url);
+    assert.equal(options.headers.Cookie, undefined);
+    assert.equal(options.headers.Authorization, undefined);
+    if (url === mirrorUrl) return response({ tag_name: CACHE_TAG, draft: false, prerelease: true, body: encodeSnapshot(feed) });
+    assert.ok(url.startsWith(base));
+    return new Response(null, { status: 429, headers: { 'Retry-After': '420' } });
+  };
+  const source = createSources({ config: {}, fetcher });
+  const [first, second] = await Promise.all([source.snapshot(), source.snapshot()]);
+  assert.equal(first.source, 'github');
+  assert.equal(first.updated, feed.updated);
+  assert.equal(first.stale, true);
+  assert.deepEqual(first, second);
+  assert.equal(calls.filter(url => url === mirrorUrl).length, 1);
+  await assert.rejects(source.entry(12, 1), err => err.wait > 410_000);
+  assert.equal(calls.filter(url => url.startsWith(base)).length, 2);
+  calls.length = 0;
+  await assert.rejects(createSources({ config: { FPL_SOURCE: 'official' }, fetcher }).snapshot());
+  assert.ok(calls.every(url => url.startsWith(base)));
+  calls.length = 0;
+  await assert.rejects(createSources({ config: { FPL_DEMO_ONLY: '1' }, fetcher }).snapshot());
+  assert.equal(calls.length, 0);
+  assert.equal((await createSources({ config: { FPL_SOURCE: 'github' }, fetcher }).snapshot()).updated, feed.updated);
+  assert.deepEqual(calls, [mirrorUrl]);
+});
+
+test('API gives a bounded cooldown and no synthetic snapshot on total outage', async t => {
+  const host = await serve(t, createApi({}, { fetcher: async () => new Response(null, { status: 429, headers: { 'Retry-After': '420' } }) }));
+  const res = await fetch(`${host}/fpl/snapshot`, { headers: { Origin: 'https://localhost' } });
+  assert.equal(res.status, 503);
+  assert.equal(res.headers.get('Cache-Control'), 'no-store');
+  assert.equal(res.headers.get('Access-Control-Expose-Headers'), 'Retry-After');
+  assert.ok(+res.headers.get('Retry-After') > 410);
+  assert.deepEqual(await res.json(), { error: 'fpl_unavailable' });
+});
+
+test('public reads abort at the configured timeout and start a cooldown', async () => {
+  let calls = 0, elapsed = 0;
+  const load = read => read(`${base}fixtures/`);
+  const cache = cachedSources((_url, options) => new Promise((_resolve, reject) => {
+    calls++;
+    const standIn = setTimeout(() => reject(new Error('Expected an abort')), 150);
+    options.signal.addEventListener('abort', () => { clearTimeout(standIn); elapsed++; reject(options.signal.reason); }, { once: true });
+  }), Date.now, () => 10);
+  await assert.rejects(cache('fixtures', 1000, load), err => err.wait > 29_000);
+  await assert.rejects(cache('fixtures', 1000, load));
+  assert.equal(calls, 1);
+  assert.equal(elapsed, 1);
+});
+
+test('release scripts publish a reproducible checksum file and reject version or signer regression', async t => {
+  const run = promisify(execFile);
+  const exec = (script, ...args) => run(process.execPath, [`scripts/${script}.mjs`, ...args], { env: { PATH: process.env.PATH } });
+  const dir = await mkdtemp(join(tmpdir(), 'zolfpl-release-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const current = await packageVersion();
+  const apk = join(dir, current.apk), manifest = join(dir, 'zolfpl-update.json');
+  const sampleBytes = 'Test bytes, not a signed APK';
+  await writeFile(apk, sampleBytes);
+  await exec('make-update-manifest', apk, manifest, checksum);
+  const expectedHash = createHash('sha256').update(sampleBytes).digest('hex');
+  assert.equal(await readFile(`${apk}.sha256`, 'utf8'), `${expectedHash}  ${current.apk}\n`);
+  const metadata = JSON.parse(await readFile(manifest, 'utf8'));
+  assert.equal(metadata.sha256, expectedHash);
+  assert.equal(metadata.applicationId, 'com.zolfpl.app');
+  assert.equal(metadata.signerSha256, checksum);
+  assert.equal(metadata.versionCode, current.code);
+  const tags = join(dir, 'tags.txt');
+  await writeFile(tags, current.tag);
+  await assert.rejects(exec('check-release', tags), /must be newer/);
+  const prior = join(dir, 'prior.json');
+  await writeFile(prior, JSON.stringify({ ...metadata, versionName: '0.9.9', versionCode: androidVersion('0.9.9') }));
+  await exec('check-release-continuity', prior, 'v0.9.9', checksum);
+  await assert.rejects(exec('check-release-continuity', prior, 'v0.9.9', 'b'.repeat(64)), /continuity check failed/);
+  await assert.rejects(exec('check-release-continuity', manifest, current.tag, checksum), /continuity check failed/);
 });

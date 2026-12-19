@@ -14,6 +14,8 @@ export function saveDraft(work: Workspace, squad: Squad, name: string, round: nu
 export function prepareLocalDraft(data: Dataset, work: Workspace, rules: Rules, now: number, visible: boolean, name: string) {
   if (!visible || rules.mode !== 'draft-auto' || data.mode !== 'live' || now - data.updated > 5 * 60_000
     || now - data.updated < -120_000 || work.drafts.length >= 75) return work;
+  if (rules.lockCaptain != null && (!rules.captainSeason || rules.captainSeason === data.season)
+    && !work.working.ids.includes(rules.lockCaptain)) return work;
   const round = deadlineRound(data, now);
   const lead = [30, 60, 180].includes(rules.lead) ? rules.lead : 60;
   if (!round || Date.parse(round.deadline) - now > lead * 60_000) return work;

@@ -167,14 +167,6 @@ public final class ZolToolsPlugin extends Plugin {
             return;
         }
         PackageManager pm = getContext().getPackageManager();
-        if (Build.VERSION.SDK_INT >= 26 && !pm.canRequestPackageInstalls()) {
-            getActivity().runOnUiThread(() -> {
-                try { getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:" + getContext().getPackageName()))); } catch (Exception ignored) { /* vendor settings vary */ }
-                call.reject("Allow APK installs from ZolFPL and retry", "INSTALL_PERMISSION");
-            });
-            return;
-        }
         if (!installing.compareAndSet(false, true)) {
             call.reject("An update is already in progress", "UPDATE_BUSY");
             return;
@@ -193,6 +185,17 @@ public final class ZolToolsPlugin extends Plugin {
                 Set<Signature> current = signers(installed);
                 if (current.size() != 1 || !fingerprint(current.iterator().next()).equals(approved.optString("signerSha256"))) {
                     throw new UpdateFailure("UPDATE_SIGNATURE", "Installed certificate differs from the published release");
+                }
+                if (Build.VERSION.SDK_INT >= 26 && !pm.canRequestPackageInstalls()) {
+                    getActivity().runOnUiThread(() -> {
+                        try { getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getContext().getPackageName()))); } catch (Exception ignored) { /* vendor settings vary */ }
+                        finally {
+                            installing.set(false);
+                            call.reject("Allow APK installs from ZolFPL and retry", "INSTALL_PERMISSION");
+                        }
+                    });
+                    return;
                 }
                 File dir = new File(getContext().getCacheDir(), "updates");
                 if ((!dir.exists() && !dir.mkdirs()) || dir.getUsableSpace() < size + 4_000_000L) throw new UpdateFailure("UPDATE_STORAGE", "Not enough space for the download");

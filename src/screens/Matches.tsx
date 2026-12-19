@@ -30,7 +30,7 @@ export function Matches({ data, round, refresh, loading }: { data: Dataset; roun
         {Date.parse(active.deadline) > Date.now() && <Countdown deadline={active.deadline} compact />}</div>}
     </div>
     <section className="card matches-page-card">
-      <div className="card-heading"><div className="heading-glyph"><CalendarDays size={21} /></div><div><h2>{gameweek(selected, lang)}</h2><p>{fixtures.length} {t('مباراة', 'fixtures')}</p></div>{live > 0 && <div className="card-link"><Badge tone="red" dot>{live} {t('مباشر', 'live')}</Badge></div>}</div>
+      <div className="card-heading"><div className="heading-glyph"><CalendarDays size={21} /></div><div><h2>{gameweek(selected, lang)}</h2><p>{fixtures.length} {t('مباراة', 'fixtures')}</p></div>{data.mode === 'live' && live > 0 && <div className="card-link"><Badge tone="red" dot>{live} {t('مباشر', 'live')}</Badge></div>}</div>
       <div className="tab-filters" aria-label={t('فلتر حالة المباراة', 'Filter match status')}>
         {([['all', t('الكل', 'All matches')], ['live', t('مباشر', 'Live')], ['upcoming', t('قادمة', 'Upcoming')], ['finished', t('منتهية', 'Finished')]] as const).map(([id, label]) => <button type="button" className={filter === id ? 'selected' : ''} key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
       </div>

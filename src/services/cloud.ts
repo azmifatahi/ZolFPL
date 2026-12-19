@@ -54,21 +54,25 @@ export function mergeVault(a: Vault, b: Vault): Vault {
   return result;
 }
 interface Envelope { revision: string | null; iv?: string; ciphertext?: string }
-export async function syncCloud(secret: string, local: Vault) {
+export async function syncCloud(secret: string, local: Vault, request = api) {
   if (!validVaultKey(secret) || !crypto.subtle) throw new Error('Invalid or unavailable key');
   const auth = Array.from(new Uint8Array(await digest(`ZolFPL.auth.v1:${secret}`)), b => b.toString(16).padStart(2, '0')).join('');
   const key = await crypto.subtle.importKey('raw', await digest(`ZolFPL.archive.v1:${secret}`), 'AES-GCM', false, ['encrypt', 'decrypt']);
   const headers = { Authorization: `Bearer ${auth}`, 'Content-Type': 'application/json' };
   for (let attempts = 0; attempts < 3; attempts++) {
-    const envelope = await api<Envelope>('vault', { headers, cache: 'no-store' });
-    const remote = envelope.revision && envelope.iv && envelope.ciphertext
-      ? sanitizeVault(JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unbase64(envelope.iv), additionalData: associated }, key, unbase64(envelope.ciphertext)))))
-      : {};
+    const envelope = await request<Envelope>('vault', { headers, cache: 'no-store' });
+    let remote: Vault = {};
+    if (envelope.revision !== null) {
+      if (!/^[a-f0-9]{32}$/.test(envelope.revision) || !/^[A-Za-z0-9_-]{16}$/.test(envelope.iv ?? '')
+        || !/^[A-Za-z0-9_-]{22,160000}$/.test(envelope.ciphertext ?? '')) throw new Error('Invalid encrypted vault envelope');
+      remote = sanitizeVault(JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unbase64(envelope.iv!),
+        additionalData: associated }, key, unbase64(envelope.ciphertext!)))));
+    }
     const merged = sanitizeVault(mergeVault(remote, sanitizeVault(local)));
     const iv = bytes(12);
     const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: associated }, key, enc.encode(JSON.stringify(merged)));
     try {
-      await api<Envelope>('vault', { method: 'PUT', headers, body: JSON.stringify({ revision: envelope.revision, iv: base64(iv), ciphertext: base64(new Uint8Array(cipher)) }) });
+      await request<Envelope>('vault', { method: 'PUT', headers, body: JSON.stringify({ revision: envelope.revision, iv: base64(iv), ciphertext: base64(new Uint8Array(cipher)) }) });
       return merged;
     } catch (e) { if (!(e instanceof ApiError) || e.status !== 409 || attempts === 2) throw e; }
   }

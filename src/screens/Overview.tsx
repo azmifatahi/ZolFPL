@@ -38,7 +38,7 @@ export function Overview({ data, round, nextDeadline, squad, rules, onPlayer }: 
       </div>
       <div className="welcome-status">
         <Badge tone={data.mode === 'live' ? 'mint' : 'sand'} dot>{data.mode === 'live' ? t('بيانات FPL', 'FPL data') : data.mode === 'stale' ? t('نسخة مخزّنة', 'Cached data') : data.mode === 'demo' ? t('وضع تجريبي', 'Demo mode') : t('بانتظار FPL', 'Awaiting FPL')}</Badge>
-        {data.mode !== 'offline' && <span>{data.mode === 'demo' ? t('بيانات للعرض فقط', 'Illustrative data') : t('آخر تحديث: ', 'Updated: ') + fmt(data.updated, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>}
+        {data.mode !== 'offline' && <span>{data.mode === 'demo' ? t('بيانات للعرض فقط', 'Illustrative data') : t('آخر مزامنة: ', 'Last synced: ') + fmt(data.updated, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</span>}
       </div>
     </section>
     <DeadlineHero round={nextDeadline} />
