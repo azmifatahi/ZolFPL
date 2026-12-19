@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Bookmark, Check, ClipboardList, ExternalLink, FileCheck2, FolderOpen, Info, Pencil, Plus, Search, Shirt, Star, Trash2, UsersRound, Wallet } from 'lucide-react';
+import { ArrowLeftRight, Bookmark, Check, ClipboardList, ExternalLink, FileCheck2, FolderOpen, Globe2, Info, Pencil, Plus, Search, Shirt, Star, Trash2, UsersRound, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { assignArmband, round1, squadLineup } from '../domain/analysis';
 import { cost, findPlayer, findTeam, gameweek, money, positions, quotas, validateSquad, type Dataset, type Draft, type Player, type Pos, type Squad as SquadModel } from '../domain/model';
@@ -12,10 +12,11 @@ import { openFinalFpl } from '../services/platform';
 import { saveDraft } from '../services/workspace';
 
 export type UpdateWork = (patch: (work: Workspace) => Workspace) => Promise<boolean>;
-export function SquadTabs({ current, count }: { current: 'squad' | 'drafts' | 'players'; count: number }) {
+export function SquadTabs({ current, count, published }: { current: 'squad' | 'drafts' | 'players' | 'published'; count: number; published?: boolean }) {
   const { t } = useLocale();
   return <nav className="squad-tabs" aria-label={t('خيارات التشكيلة', 'Squad sections')}>
-    <a href={routeHref('squad')} aria-current={current === 'squad' ? 'page' : undefined}><Shirt size={16} />{t('تشكيلتي', 'My squad')}</a>
+    <a href={routeHref('squad')} aria-current={current === 'squad' ? 'page' : undefined}><Shirt size={16} />{t('منشئ التشكيلة', 'Squad builder')}</a>
+    {published && <a href={routeHref('published')} aria-current={current === 'published' ? 'page' : undefined}><Globe2 size={16} />{t('التشكيلة المنشورة', 'Published squad')}</a>}
     <a href={routeHref('drafts')} aria-current={current === 'drafts' ? 'page' : undefined}><FolderOpen size={16} />{t('المسودات', 'Drafts')}<span>{count}</span></a>
     <a href={routeHref('players')} aria-current={current === 'players' ? 'page' : undefined}><Search size={16} />{t('دليل اللاعبين', 'Player explorer')}</a>
   </nav>;
@@ -32,16 +33,16 @@ function DraftCompare({ data, draft, baseline, round, close }: { data: Dataset; 
     [t('نقاط أساسية متوقعة', 'Projected XI points'), old.xi.length ? round1(old.points) : '—', next.xi.length ? round1(next.points) : '—'],
     [t('الكابتن', 'Captain'), player(old.captain), player(next.captain)],
   ];
-  return <Dialog title={t('المسودة مقابل التشكيلة الحالية', 'Draft vs current squad')} subtitle={t('المقارنة بسعر السوق وتوقعات الجولة، بدون خصم نقاط التبديل.', 'Compare market value and projections before any transfer hits.')} close={close} wide>
-    <table className="comparison-table"><thead><tr><th>{t('المقياس', 'Metric')}</th><th>{t('الحالية', 'Current')}</th><th>{t('المسودة', 'Draft')}</th></tr></thead>
+  return <Dialog title={t('المسودة مقابل مرجع المقارنة', 'Draft vs comparison reference')} subtitle={t('المقارنة بسعر السوق وتوقعات الجولة، بدون خصم نقاط التبديل.', 'Compare market value and projections before any transfer hits.')} close={close} wide>
+    <table className="comparison-table"><thead><tr><th>{t('المقياس', 'Metric')}</th><th>{t('المرجع', 'Reference')}</th><th>{t('المسودة', 'Draft')}</th></tr></thead>
       <tbody>{metrics.map(([label, before, after]) => <tr key={label}><th scope="row">{label}</th><td><bdi>{before}</bdi></td><td><bdi>{after}</bdi></td></tr>)}</tbody></table>
     <div className="compare-diffs">{([[t('إضافات', 'Incoming'), added, 'mint'], [t('مغادرون', 'Outgoing'), removed, 'red']] as const).map(([label, list, tone]) => <div key={label}>
       <Badge tone={tone}>{label} · {list.length}</Badge>{show(list).map(p => <div className="diff-player" key={p.id}><Crest club={findTeam(data, p.club)} size={23} /><strong>{player(p)}</strong><bdi>{money(p.price)}</bdi></div>)}{!list.length && <p className="muted">{t('لا تغييرات', 'No changes')}</p>}</div>)}</div>
   </Dialog>;
 }
 
-export function Squad({ data, round, work, update, notify, draftsMode = false }: {
-  data: Dataset; round: number; work: Workspace; update: UpdateWork; notify: (text: string) => void; draftsMode?: boolean;
+export function Squad({ data, round, work, update, notify, published, draftsMode = false }: {
+  data: Dataset; round: number; work: Workspace; update: UpdateWork; notify: (text: string) => void; draftsMode?: boolean; published?: boolean;
 }) {
   const { t, lang, player, team, position, issue, fmt } = useLocale();
   const squad = work.working;
@@ -99,14 +100,14 @@ export function Squad({ data, round, work, update, notify, draftsMode = false }:
       <p>{draftsMode ? t('خططك محفوظة، ارجع ليها في أي وقت وقارن قبل القرار.', 'Your plans are saved. Revisit and compare before committing.') : t('ابنِ قائمة الـ15 لاعب واحفظ خطتك للجولة الجاية.', 'Build your 15-player squad and save your gameweek plan.')}</p></div>
       {draftsMode ? <Button onClick={() => go('squad')}><Plus size={18} />{t('منشئ التشكيلة', 'Squad builder')}</Button>
         : <Button disabled={!squad.ids.length} onClick={() => { setName(active?.name ?? gameweek(round, lang)); setError(''); setSaving(true); }}><Bookmark size={18} />{t('احفظ مسودة', 'Save draft')}</Button>}</header>
-    <SquadTabs current={draftsMode ? 'drafts' : 'squad'} count={drafts.length} />
+    <SquadTabs current={draftsMode ? 'drafts' : 'squad'} count={drafts.length} published={published} />
     {draftsMode ? <section className="card drafts-card">
       <div className="card-heading"><div className="heading-glyph"><FolderOpen size={21} /></div><div><h2>{t('خططي المحفوظة', 'Saved plans')}</h2><p>{drafts.length} {t('مسودة', 'drafts')} · {t('محفوظة على الجهاز', 'Saved on this device')}</p></div></div>
       {drafts.length ? <div className="draft-list">{drafts.map(d => <div className="draft-row" key={d.id}><div className="icon-tile tone-mint"><ClipboardList size={21} /></div>
         <div className="draft-name"><h3>{d.name}</h3><p>{d.round ? gameweek(d.round, lang) + ' · ' : ''}{fmt(d.updated, { dateStyle: 'medium' })} · <bdi>{d.ids.length}/15</bdi></p></div>
         <div className="draft-actions"><Button variant="outline" disabled={writing || data.mode === 'offline'} onClick={async () => { if (await persist(w => ({ ...w, active: d.id, working: { ids: d.ids, budget: d.budget, captain: d.captain, vice: d.vice } }))) go('squad'); }}><Pencil size={15} />{t('تعديل', 'Edit')}</Button>
           {d.plan && <IconButton label={t('خطوات الخطة', 'Plan checklist')} onClick={() => setReviewPlan(d)}><FileCheck2 size={17} /></IconButton>}
-          <IconButton label={t('قارن بالتشكيلة الحالية', 'Compare to current squad')} disabled={!work.baseline || data.mode === 'offline'} onClick={() => setCompare(d)}><ArrowLeftRight size={17} /></IconButton>
+          <IconButton label={t('قارن بمرجع التشكيلة', 'Compare with squad reference')} disabled={!work.baseline || data.mode === 'offline'} onClick={() => setCompare(d)}><ArrowLeftRight size={17} /></IconButton>
           <IconButton label={t('احذف المسودة', 'Delete draft')} onClick={() => setDelete(d)}><Trash2 size={17} /></IconButton></div></div>)}</div>
         : <Empty icon={<FolderOpen size={27} />} title={t('لسّه ما في مسودات', 'No drafts yet')} detail={t('جهّز أول تشكيلة واحفظها، أو خذ خطة من مساعد زول.', 'Save a squad from the builder or start with a Zol Assistant plan.')} action={<Button variant="outline" onClick={() => go('squad')}>{t('جهّز تشكيلتك', 'Build a squad')}<Arrow /></Button>} />}
     </section> : <>
@@ -118,7 +119,7 @@ export function Squad({ data, round, work, update, notify, draftsMode = false }:
       <div className="squad-layout">
         <Pitch data={data} round={round} squad={squad} onPlayer={setEditing} onAdd={p => pickerOpen(p)} />
         <section className="card squad-roster">
-          <div className="card-heading"><div className="heading-glyph"><ClipboardList size={20} /></div><div><h2>{t('قائمة الفريق', 'Squad list')}</h2><p>{active ? active.name : work.baselineName ?? t('التشكيلة قيد العمل', 'Working squad')}</p></div><IconButton className="card-link" label={t('أضف لاعباً', 'Add a player')} onClick={() => pickerOpen()} disabled={squad.ids.length >= 15}><Plus size={20} /></IconButton></div>
+          <div className="card-heading"><div className="heading-glyph"><ClipboardList size={20} /></div><div><h2>{t('قائمة الفريق', 'Squad list')}</h2><p>{active?.name ?? t('التشكيلة المحلية قيد العمل', 'Local working squad')}</p></div><IconButton className="card-link" label={t('أضف لاعباً', 'Add a player')} onClick={() => pickerOpen()} disabled={squad.ids.length >= 15}><Plus size={20} /></IconButton></div>
           <div className="roster-groups">{positions.map(pos => {
             const list = squad.ids.map(id => findPlayer(data, id)).filter((p): p is Player => p?.pos === pos);
             return <div className="roster-group" key={pos}><div className="roster-label"><strong>{position(pos)}</strong><span dir="ltr">{list.length}/{quotas[pos]}</span></div>
@@ -126,10 +127,10 @@ export function Squad({ data, round, work, update, notify, draftsMode = false }:
               {list.length < quotas[pos] && <button type="button" className="roster-add text-link" onClick={() => pickerOpen(pos)}><Plus size={15} />{t('أضف لاعباً', 'Add player')}</button>}</div>;
           })}</div>
           <div className="roster-footer">
-            <Button variant="outline" disabled={!work.baseline || data.mode === 'offline'} onClick={() => setCompare(squad)}><ArrowLeftRight size={16} />{t('قارن بالحالية', 'Compare current')}</Button>
+            <Button variant="outline" disabled={!work.baseline || data.mode === 'offline'} onClick={() => setCompare(squad)}><ArrowLeftRight size={16} />{t('قارن بالمرجع', 'Compare with reference')}</Button>
             <Button variant="ghost" disabled={!!baselineProblem} onClick={() => setConfirmBaseline(true)}><Check size={16} />{t('ثبّت كمرجع', 'Set as reference')}</Button>
           </div>
-          <div className="roster-tail"><span>{t('مرجع محلي · سعر السوق', 'Local reference · market prices')}</span><button type="button" className="text-link" disabled={!squad.ids.length} onClick={() => setReset(true)}>{t('ابدأ من الصفر', 'Start over')}</button></div>
+          <div className="roster-tail"><span>{work.baselineName ? <>{t('المرجع:', 'Reference:')} <bdi>{work.baselineName}</bdi></> : t('سعر السوق', 'Market prices')}</span><button type="button" className="text-link" disabled={!squad.ids.length} onClick={() => setReset(true)}>{t('ابدأ من الصفر', 'Start over')}</button></div>
         </section>
       </div>
     </>}

@@ -40,9 +40,11 @@ export function pricePressure(p: Player): 'up' | 'down' | 'steady' | 'unknown' {
   const threshold = Math.max(8000, (p.in + p.out) * 0.23);
   return delta > threshold ? 'up' : delta < -threshold ? 'down' : 'steady';
 }
-export interface Lineup {
-  xi: Player[]; bench: Player[]; captain?: Player; vice?: Player;
-  points: number; formation: string; scores: Record<number, number>;
+export interface LineupSelection {
+  xi: Player[]; bench: Player[]; captain?: Player; vice?: Player; formation: string;
+}
+export interface Lineup extends LineupSelection {
+  points: number; scores: Record<number, number>;
 }
 export function buildLineup(players: Player[], scores: Record<number, number>, locked: number | null = null): Lineup {
   const ranked = [...players].sort((a, b) => (scores[b.id] ?? 0) - (scores[a.id] ?? 0) || a.id - b.id);

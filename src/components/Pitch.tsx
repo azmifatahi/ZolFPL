@@ -1,11 +1,11 @@
 import { Plus } from 'lucide-react';
 import { findPlayer, findTeam, positions, quotas, type Dataset, type Player, type Pos, type Squad } from '../domain/model';
-import { type Lineup, squadLineup } from '../domain/analysis';
+import { type LineupSelection, squadLineup } from '../domain/analysis';
 import { useLocale } from './Locale';
 import { Jersey } from './ui';
 
 export function Pitch({ data, squad, round, onPlayer, onAdd, lineup: supplied }: {
-  data: Dataset; squad: Squad; round: number; onPlayer: (id: number) => void; onAdd?: (pos: Pos) => void; lineup?: Lineup;
+  data: Dataset; squad: Squad; round: number; onPlayer: (id: number) => void; onAdd?: (pos: Pos) => void; lineup?: LineupSelection;
 }) {
   const { t, player, position } = useLocale();
   const lineup = supplied ?? squadLineup(data, squad, round);

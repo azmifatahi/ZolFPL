@@ -10,7 +10,7 @@ export function androidVersion(version) {
   return code;
 }
 // The preceding version in this project's Android release line, even before a stable GitHub Release exists.
-export const ANDROID_VERSION_FLOOR = androidVersion('1.0.0');
+export const ANDROID_VERSION_FLOOR = androidVersion('1.0.1');
 
 export async function packageVersion() {
   const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));

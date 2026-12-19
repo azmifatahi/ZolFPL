@@ -1,10 +1,11 @@
 import { App } from '@capacitor/app';
-import { Bell, BellRing, ChevronDown, Cloud, CloudDownload, Copy, Database, Download, ExternalLink, Github, Globe2, KeyRound, LockKeyhole, Moon, RefreshCw, Settings2, ShieldCheck, Sparkles, Sun, Unplug } from 'lucide-react';
+import { Bell, BellRing, ChevronDown, Cloud, CloudDownload, Copy, Download, ExternalLink, Github, Globe2, KeyRound, LockKeyhole, LogOut, Moon, RefreshCw, Settings2, ShieldCheck, Sparkles, Sun } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { cost, gameweek, validateSquad, type Dataset, type Round, type Squad } from '../domain/model';
+import type { Dataset, Squad } from '../domain/model';
 import { useLocale } from '../components/Locale';
 import { Badge, Button, Dialog, Toggle } from '../components/ui';
-import { ApiError, api, fetchPicks } from '../services/api';
+import { api } from '../services/api';
+import { UpdateDialog, useUpdateStatus } from '../components/UpdateDialog';
 import { fromWorkspaces, makeVaultKey, syncCloud, validVaultKey, type Vault } from '../services/cloud';
 import { isAndroid, nativeTools, openExternal, openFpl, RELEASES } from '../services/platform';
 import { exactReminderStatus, permitReminders, requestExactReminders } from '../services/reminders';
@@ -15,11 +16,11 @@ import { RulesFields } from './Assistant';
 const Head = ({ icon, title, sub, trailing }: { icon: ReactNode; title: string; sub?: string; trailing?: ReactNode }) => <div className="card-heading"><div className="heading-glyph">{icon}</div><div><h2>{title}</h2>{sub && <p>{sub}</p>}</div>{trailing && <div className="card-link">{trailing}</div>}</div>;
 const Setting = ({ icon, label, detail, action }: { icon: ReactNode; label: string; detail?: string; action: ReactNode }) => <div className="setting-row"><span className="setting-icon">{icon}</span><div><strong>{label}</strong>{detail && <p>{detail}</p>}</div>{action}</div>;
 
-export function Settings({ data, round, prefs, setPrefs, squad, workspaces, workspaceReady, onSync, onImport, update, notify }: {
-  data: Dataset; round: Round | null; prefs: Preferences; setPrefs: (val: Preferences) => void; squad: Squad; workspaces: Workspaces; workspaceReady: boolean;
-  onSync: (val: Vault) => Promise<boolean>; onImport: (val: Squad, label: string) => Promise<boolean>; update: UpdateModel; notify: (msg: string, tone?: 'success' | 'warn') => void;
+export function Settings({ data, prefs, setPrefs, squad, workspaces, workspaceReady, onSync, leave, update, notify }: {
+  data: Dataset; prefs: Preferences; setPrefs: (val: Preferences) => void; squad: Squad; workspaces: Workspaces; workspaceReady: boolean;
+  onSync: (val: Vault) => Promise<boolean>; leave: () => void; update: UpdateModel; notify: (msg: string, tone?: 'success' | 'warn') => void;
 }) {
-  const { t, lang } = useLocale();
+  const { t } = useLocale();
   const [permissionBusy, setPermissionBusy] = useState(false);
   const [exact, setExact] = useState<boolean | null>(null);
   useEffect(() => {
@@ -30,11 +31,6 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, work
     return () => { void listener.then(handle => handle.remove()).catch(() => {}); };
   }, [prefs.reminders]);
   const [updatesOpen, setUpdatesOpen] = useState(false);
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [entry, setEntry] = useState('');
-  const [gw, setGw] = useState(round?.id ?? 1);
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState('');
   const reminders = async (on: boolean) => {
     if (!on) { setPrefs({ ...prefs, reminders: false }); return; }
     setPermissionBusy(true);
@@ -43,41 +39,7 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, work
     if (!yes) { notify(t('اسمح بإشعارات ZolFPL من إعدادات أندرويد.', 'Allow ZolFPL notifications in Android settings.'), 'warn'); return; }
     setPrefs({ ...prefs, reminders: true }); notify(t('تذكيرات الديدلاين اتفعّلت.', 'Deadline reminders enabled.'));
   };
-  const importPicks = async () => {
-    if (data.mode !== 'live' || importing || !workspaceReady) return;
-    setImporting(true); setImportError('');
-    try {
-      const id = Number(entry);
-      const published = await fetchPicks(id, gw);
-      const squad: Squad = { ids: published.picks.map(p => p.element), budget: 1000, captain: published.picks.find(p => p.captain)?.element, vice: published.picks.find(p => p.vice)?.element };
-      const value = cost(squad, data.players);
-      squad.budget = Math.max(1000, value + Math.max(0, published.bank ?? 0));
-      if (validateSquad(squad, data, true)) throw new Error('Public squad does not match data');
-      if (!await onImport(squad, `${gameweek(gw, lang)} · #${id}`)) return;
-      setAccountOpen(false);
-      notify(t('اتحفظ الفريق المنشور كمرجع للمقارنة.', 'Public team saved as your comparison reference.'));
-    } catch (e) {
-      setImportError(e instanceof ApiError && e.status === 404 ? t('تشكيلة هذه الجولة ليست منشورة. تأكّد من الرقم أو اختَر جولة أقدم.', 'Picks are not published for this entry and round. Check the ID or try an older gameweek.')
-        : t('لم نستطع استيراد الفريق. تأكّد من الرقم، اتصال البيانات، ومطابقة الموسم.', 'Could not import the team. Check the entry ID, connection and season.'));
-    } finally { setImporting(false); }
-  };
-  const installCopy: Record<string, string> = {
-    INSTALL_PERMISSION: t('اسمح لـ ZolFPL بتثبيت التطبيقات من إعدادات أندرويد، ثم اضغط التحديث مجدداً.', 'Allow ZolFPL to install unknown apps in Android Settings, then retry.'),
-    UPDATE_NETWORK: t('انقطع الاتصال أثناء التنزيل. حُذف الملف الناقص؛ جرّب بعد عودة الشبكة.', 'The connection dropped. The incomplete download was deleted; retry when online.'),
-    UPDATE_TIMEOUT: t('انتهت مهلة تنزيل الحزمة. جرّب شبكة أكثر استقراراً.', 'The APK download timed out. Try a more reliable connection.'),
-    UPDATE_DOWNLOAD: t('ملف الإصدار غير متاح على GitHub الآن. حاول مرة أخرى لاحقاً.', 'The release file is unavailable on GitHub. Try again later.'),
-    UPDATE_STORAGE: t('لا توجد مساحة كافية لحفظ الحزمة. حرّر بعض المساحة ثم جرّب مجدداً.', 'There is not enough room to stage the APK. Free some space and retry.'),
-    UPDATE_VERSION: t('الإصدار المثبت مساوٍ لهذا التحديث أو أحدث منه.', 'The installed version is already as new as this update.'),
-    UPDATE_SIGNATURE: t('توقيع الإصدار لا يطابق النسخة المثبتة. لم نفتح المثبّت؛ لا تحذف التطبيق.', 'The release signature does not match this installation. The installer was not opened; do not uninstall.'),
-    UPDATE_INTEGRITY: t('بيانات الحزمة أو بصمتها لا تطابق الإصدار المنشور. أوقفنا التثبيت.', 'The APK identity or checksum did not match. Installation was blocked.'),
-    INVALID_UPDATE: t('أعد فحص الإصدارات قبل محاولة التثبيت.', 'Check for releases again before trying to install.'),
-    INSTALLER_UNAVAILABLE: t('تعذّر تشغيل مثبّت أندرويد. تحقق من سياسة الجهاز وأذونات التثبيت.', 'Android could not open the installer. Check device policy and install permissions.'),
-  };
-  const updateCopy = {
-    idle: t('تحقّق من أحدث إصدار عند الحاجة.', 'Check for the most recent release.'), checking: t('بنفحص أحدث إصدار على GitHub…', 'Checking the latest release on GitHub…'),
-    current: t('نسختك محدثة.', 'You’re up to date.'), 'no-release': t('ما في إصدار APK موقّع منشور حتى الآن.', 'No signed APK release has been published yet.'),
-    available: t('في إصدار جديد جاهز.', 'A new release is available.'), error: t('تعذّر التحقّق من الإصدار. حاول مرة ثانية.', 'The release could not be verified. Try again.'),
-  }[update.state];
+  const updateCopy = useUpdateStatus(update);
   return <div className="page-flow">
     <header className="page-title"><div><div className="eyebrow"><Settings2 size={15} />{t('خلّيها بطريقتك', 'MAKE IT YOURS')}</div><h1>{t('الإعدادات', 'Settings')}</h1><p>{t('اللغة، الإشعارات، الحساب والتحديثات.', 'Language, reminders, account and updates.')}</p></div><Badge tone="mint"><span dir="ltr">ZolFPL {update.version}</span></Badge></header>
     <div className="settings-grid">
@@ -99,8 +61,8 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, work
       </div>
       <div className="settings-column">
         <section className="card settings-card"><Head icon={<ShieldCheck size={21} />} title={t('حساب FPL الرسمي', 'Official FPL account')} sub={t('لا نخزّن كلمة مرورك أو كوكيز الدخول', 'We do not store passwords or login cookies')} />
-          <p className="settings-copy">{t('سجّل الدخول على الموقع الرسمي في متصفح آمن. استورد التشكيلة المنشورة برقم الفريق، وطبّق قراراتك في FPL بنفسك.', 'Sign in directly on the official website in a secure browser. Import published picks by team ID and apply any decisions yourself on FPL.')}</p>
-          <div className="inline-actions"><Button onClick={openFpl}>{t('افتح FPL الرسمي', 'Open official FPL')}<ExternalLink size={15} /></Button><Button variant="outline" onClick={() => { setGw(data.rounds.find(r => r.current)?.id ?? round?.id ?? 1); setImportError(''); setAccountOpen(true); }}>{t('استيراد فريق منشور', 'Import published team')}</Button></div>
+          <p className="settings-copy">{t('سجّل الدخول أو اخرج من حساب FPL في المتصفح. للعرض العام برقم الفريق، ارجع لشاشة الدخول. مسوداتك وإعداداتك ستبقى محفوظة.', 'Sign in or out of FPL in the browser. To view published picks by entry ID, go back to sign-in. Your local drafts and settings will stay saved.')}</p>
+          <div className="inline-actions"><Button onClick={openFpl}>{t('افتح FPL الرسمي', 'Open official FPL')}<ExternalLink size={15} /></Button><Button variant="outline" onClick={leave}><LogOut size={16} />{t('العودة لشاشة الدخول', 'Back to sign-in')}</Button></div>
         </section>
         <CloudSettings ready={workspaceReady} workspaces={workspaces} onSync={onSync} notify={notify} />
         <section className="card settings-card"><Head icon={<CloudDownload size={21} />} title={t('تحديثات التطبيق', 'App updates')} sub={t('إصدارات موقّعة من GitHub', 'Signed GitHub releases')} trailing={<Badge tone="neutral" ><span dir="ltr">v{update.version}</span></Badge>} />
@@ -113,24 +75,7 @@ export function Settings({ data, round, prefs, setPrefs, squad, workspaces, work
         </section>
       </div>
     </div>
-    {accountOpen && <Dialog title={t('استيراد تشكيلة منشورة', 'Import published picks')} subtitle={t('استيراد للقراءة فقط. لا تحتاج إلى تسجيل الدخول هنا.', 'Read-only import. No sign-in is needed here.')} close={() => setAccountOpen(false)}>
-      <form onSubmit={e => { e.preventDefault(); void importPicks(); }}>
-        {data.mode !== 'live' && <div className="notice"><Unplug size={19} />{t('الاستيراد يحتاج بيانات الموسم الحية، وليس العرض التجريبي أو المخزّن.', 'Import requires the live season feed, not the demo or cached feed.')}</div>}
-        <div className="fields-grid"><label className="field">{t('رقم فريق FPL (Entry ID)', 'FPL entry ID')}<input type="number" inputMode="numeric" min="1" max="99999999" required value={entry} onChange={e => setEntry(e.target.value)} placeholder="123456" dir="ltr" /></label>
-          <label className="field">{t('الجولة المنشورة', 'Published gameweek')}<select value={gw} onChange={e => setGw(Number(e.target.value))}>{data.rounds.map(r => <option key={r.id} value={r.id}>{gameweek(r.id, lang)}</option>)}</select></label></div>
-        <p className="help-text">{t('الرقم موجود في رابط صفحة نقاط فريقك. نحفظ الاختيارات المنشورة كمرجع مقارنة محلي، والميزانية تقديرية.', 'Find the ID in your FPL points-page URL. Published picks become a local comparison reference; the budget is an estimate.')}</p>
-        {importError && <p className="ink-error" role="alert">{importError}</p>}
-        <div className="dialog-actions"><Button type="submit" disabled={importing || data.mode !== 'live' || !workspaceReady}><Database size={17} />{importing ? t('بنستورد…', 'Importing…') : t('استورد الاختيارات', 'Import picks')}</Button></div>
-      </form>
-    </Dialog>}
-    {updatesOpen && update.release && <Dialog title={t('إصدار جديد من ZolFPL', 'A new ZolFPL release')} subtitle={`v${update.release.version} · ${(update.release.size / (1024 * 1024)).toFixed(1)} MB`} close={() => setUpdatesOpen(false)}>
-      <h3>{t('سجل التغييرات', 'Changelog')}</h3><div className="changelog" dir="auto">{update.release.changelog || t('لا توجد ملاحظات إصدار مضافة.', 'There are no release notes.')}</div>
-      <p className="help-text">{t('على أندرويد، ثبّت فوق نسختك الحالية بدون حذفها. يلزم نفس التوقيع ومعرّف الحزمة. وافق على مثبّت أندرويد عند الطلب.', 'On Android, install over the existing app without uninstalling. The signing key and package ID must match. Confirm the system installer when prompted.')}</p>
-      {update.installing && <div className="update-progress"><progress value={update.progress} max={100} /><span dir="ltr">{update.progress}%</span></div>}
-      {update.installError && <p className="ink-error" role="alert">{installCopy[update.installError] ?? t('تعذّر تجهيز التحديث. لم تتغير بياناتك المحلية.', 'The update could not be prepared. Your local data has not changed.')}</p>}
-      {update.handedOff && <p role="status">{t('اتّبع خطوات التثبيت في نافذة النظام.', 'Finish in the Android system installer.')}</p>}
-      <div className="dialog-actions"><Button disabled={update.installing} onClick={() => void update.install()}><Download size={16} />{isAndroid ? t('حدّث الآن', 'Update now') : t('حمّل APK', 'Download APK')}</Button></div>
-    </Dialog>}
+    {updatesOpen && <UpdateDialog update={update} close={() => setUpdatesOpen(false)} />}
   </div>;
 }
 

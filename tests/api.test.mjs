@@ -222,3 +222,36 @@ test('release scripts publish a reproducible checksum file and reject version or
   await assert.rejects(exec('check-release-continuity', prior, 'v0.9.9', 'b'.repeat(64)), /continuity check failed/);
   await assert.rejects(exec('check-release-continuity', manifest, current.tag, checksum), /continuity check failed/);
 });
+
+test('public picks preserve denial and cooldown status without forwarding login data', async t => {
+  for (const status of [401, 403, 429]) {
+    const upstream = [];
+    const host = await serve(t, createApi({}, { fetcher: async (url, init) => {
+      upstream.push(url);
+      assert.equal(init.headers.Authorization, undefined);
+      assert.equal(init.headers.Cookie, undefined);
+      return new Response('Not a public response', { status, headers: { 'Retry-After': '600', 'Set-Cookie': 'provider=private' } });
+    } }));
+    const read = id => fetch(`${host}/fpl/entry/${id}/9`, { headers: { Authorization: 'Bearer test-client', Cookie: 'client=test-client' } });
+    const first = await read(7);
+    assert.equal(first.status, status);
+    assert.deepEqual(await first.json(), { error: 'entry_unavailable' });
+    assert.equal(first.headers.get('Set-Cookie'), null);
+    assert.ok(Number(first.headers.get('Retry-After')) >= 599);
+    assert.equal((await read(7)).status, status);
+    if (status !== 401) assert.equal((await read(8)).status, status);
+    assert.deepEqual(upstream, [`${base}entry/7/event/9/picks/`]);
+  }
+});
+
+test('a recent negative lookup expires before a successful picks cache would', async () => {
+  let now = 1000, attempts = 0;
+  const cached = cachedSources(async () => ++attempts === 1 ? response(null, 404) : response({ picks: [] }), () => now);
+  const read = () => cached('picks', payload => payload === null ? 45_000 : 600_000, get => get(`${base}entry/1/event/1/picks/`, { allow404: true }));
+  assert.equal((await read()).payload, null);
+  now += 44_000;
+  assert.equal((await read()).payload, null);
+  now += 1100;
+  assert.deepEqual((await read()).payload, { picks: [] });
+  assert.equal(attempts, 2);
+});

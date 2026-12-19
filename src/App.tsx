@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { deadlineRound, findPlayer, gameweek, visibleRound, type DraftPlan, type Rules, type Squad } from './domain/model';
+import { deadlineRound, findPlayer, gameweek, validateSquad, visibleRound, type DraftPlan, type Rules } from './domain/model';
 import { type Plan } from './domain/analysis';
 import { LocaleProvider, useLocale } from './components/Locale';
 import { FplSync } from './components/FplSync';
 import { PlayerDialog } from './components/PlayerCards';
-import { Shell, useRoute } from './components/Shell';
+import { go, Shell, useRoute } from './components/Shell';
 import { Button, Toast } from './components/ui';
+import { Access } from './screens/Access';
 import { Assistant } from './screens/Assistant';
 import { Matches } from './screens/Matches';
 import { Overview } from './screens/Overview';
 import { Players } from './screens/Players';
+import { PublishedSquad } from './screens/PublishedSquad';
 import { Settings } from './screens/Settings';
 import { Squad as SquadScreen, type UpdateWork } from './screens/Squad';
 import { mergeVault, type Vault } from './services/cloud';
+import type { PublishedTeam } from './services/publicTeam';
 import { useReminders } from './services/reminders';
 import { currentWorkspace, defaults, emptyWorkspace, restorePreferences, useStored, type Preferences } from './services/storage';
 import { useDataset } from './services/useDataset';
@@ -38,6 +41,16 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
   const { data, snapshot, demo, setDemo, refresh, refreshing, failed } = useDataset();
   const updates = useUpdates();
   const route = useRoute();
+  // This is navigation state only. Neither a browser handoff nor an entry lookup creates an FPL session.
+  const [access, setAccess] = useState<{ published: PublishedTeam | null } | null>(null);
+  const inWorkspace = access !== null;
+  const lastView = useRef(inWorkspace);
+  useEffect(() => {
+    if (lastView.current === inWorkspace) return;
+    lastView.current = inWorkspace;
+    window.scrollTo(0, 0);
+    document.getElementById('main-content')?.focus({ preventScroll: true });
+  }, [inWorkspace]);
   const { all, commit, status: storageStatus, retry: retryStorage } = useWorkspaces();
   const [clock, setClock] = useState(Date.now);
   const workspaceSeason = data.mode === 'offline' ? Object.keys(all).filter(season => /^20\d{2}$/.test(season)).sort().at(-1) ?? 'offline' : data.season;
@@ -74,7 +87,7 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
   const lastAttempt = useRef<string | null>(null);
   const rules = prefs.rules;
   useEffect(() => {
-    if (storageStatus !== 'ready' || !prepId || lastAttempt.current === prepId) return;
+    if (!inWorkspace || storageStatus !== 'ready' || !prepId || lastAttempt.current === prepId) return;
     if (prepareLocalDraft(data, work, rules, clock, document.visibilityState === 'visible', newDraftName) === work) return;
     lastAttempt.current = prepId;
     let created = false;
@@ -85,7 +98,7 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
     }).then(ok => {
       if (ok && created) notify(t('تشكيلتك جاهزة يا زول! المسودة بانتظار مراجعتك.', 'Your gameweek draft is ready for review.'));
     });
-  }, [storageStatus, prepId, clock, data, rules, work, notify, t, updateWork, newDraftName]);
+  }, [inWorkspace, storageStatus, prepId, clock, data, rules, work, notify, t, updateWork, newDraftName]);
   const approve = async (plan: Plan) => {
     let saved = false;
     if (!await updateWork(w => {
@@ -97,7 +110,16 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
     notify(t('خطة الجولة اتحفظت في المسودات.', 'Gameweek plan saved to drafts.'));
     return true;
   };
-  const importSquad = (squad: Squad, label: string) => updateWork(w => ({ ...w, baseline: squad, baselineName: label, working: w.working.ids.length ? w.working : squad }));
+  const savePublished = async (result: PublishedTeam, seed: boolean) => {
+    if (storageStatus !== 'ready' || result.season !== workspaceSeason || data.mode === 'offline' || data.mode === 'demo') return false;
+    const { squad } = result;
+    const label = `${t('منشورة', 'Published')} · ${gameweek(result.round, lang)} · #${result.entry}`;
+    const validSeed = seed && !validateSquad(squad, data, true);
+    const saved = await updateWork(w => ({ ...w, baseline: squad, baselineName: label,
+      working: validSeed && !w.working.ids.length ? squad : w.working }));
+    if (saved) notify(t('اتحفظ الفريق المنشور كمرجع للمقارنة.', 'Published squad saved as your comparison reference.'));
+    return saved;
+  };
   const merge = (cloud: Vault) => commit(old => {
     const local = Object.fromEntries(Object.entries(old).map(([s, w]) => [s, w.drafts]));
     const joined = mergeVault(local, cloud);
@@ -105,9 +127,18 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
   });
   const setRules = (nextRules: Rules) => setPrefs({ ...prefs, rules: nextRules });
   const draftCount = work.drafts.filter(d => !d.deleted).length;
+  const toggleTheme = () => setPrefs({ ...prefs, theme: prefs.theme === 'dark' ? 'light' : 'dark' });
+  const toggleLanguage = () => setPrefs({ ...prefs, lang: prefs.lang === 'ar' ? 'en' : 'ar' });
+  const leave = () => { setAccess(null); setDemo(false); setPeek(null); setToast(null); go('home'); };
+  if (!access) return <>
+    <Access data={snapshot} refreshing={refreshing} refresh={() => void refresh(true)} dark={prefs.theme === 'dark'}
+      toggleTheme={toggleTheme} toggleLanguage={toggleLanguage} update={updates}
+      enterGuest={() => { if (route === 'published') go('home'); setAccess({ published: null }); }}
+      enterTeam={published => { go('published'); setAccess({ published }); }} />
+    {toast && <Toast message={toast.text} tone={toast.tone} onDismiss={() => setToast(null)} />}
+  </>;
   return <Shell route={route} dark={prefs.theme === 'dark'} round={next} reminders={prefs.reminders} availableUpdate={updates.state === 'available'}
-    onTheme={() => setPrefs({ ...prefs, theme: prefs.theme === 'dark' ? 'light' : 'dark' })}
-    onLanguage={() => setPrefs({ ...prefs, lang: prefs.lang === 'ar' ? 'en' : 'ar' })}>
+    onTheme={toggleTheme} onLanguage={toggleLanguage}>
     {storageStatus !== 'ready' && <div className="notice fpl-sync" role="status">
       <div><strong>{storageStatus === 'loading' ? t('بنفتح المسودات المشفّرة…', 'Opening encrypted drafts…') : t('تعذّر فتح المسودات المشفّرة', 'Encrypted drafts could not be opened')}</strong>
       <p>{t('بيانات المباريات تظل متاحة. لن نكتب فوق المسودات الموجودة.', 'Match data stays available. Existing drafts won’t be overwritten.')}</p></div>
@@ -116,10 +147,11 @@ function WorkspaceApp({ prefs, setPrefs }: { prefs: Preferences; setPrefs: (p: P
     <FplSync data={data} demo={demo} busy={refreshing} failed={failed} refresh={() => void refresh(true)} setDemo={setDemo} />
     {route === 'home' && <Overview data={data} round={round} nextDeadline={next} squad={work.working} rules={rules} onPlayer={setPeek} />}
     {route === 'matches' && <Matches data={data} round={round} loading={refreshing} refresh={() => void refresh(true)} />}
-    {storageStatus === 'ready' && (route === 'squad' || route === 'drafts') && <SquadScreen key={`${route}:${workspaceSeason}`} data={data} round={number} work={work} update={updateWork} notify={notify} draftsMode={route === 'drafts'} />}
-    {route === 'players' && <Players key={data.season} data={data} round={round?.id} draftCount={draftCount} onPlayer={setPeek} />}
+    {storageStatus === 'ready' && (route === 'squad' || route === 'drafts') && <SquadScreen key={`${route}:${workspaceSeason}`} data={data} round={number} work={work} update={updateWork} notify={notify} published={!!access.published} draftsMode={route === 'drafts'} />}
+    {route === 'published' && <PublishedSquad data={data} result={access.published} draftCount={draftCount} canSave={storageStatus === 'ready'} builderEmpty={!work.working.ids.length} onSave={savePublished} changeEntry={leave} onPlayer={setPeek} />}
+    {route === 'players' && <Players key={data.season} data={data} round={round?.id} draftCount={draftCount} published={!!access.published} onPlayer={setPeek} />}
     {storageStatus === 'ready' && route === 'assistant' && <Assistant key={workspaceSeason} data={data} round={next} squad={work.working} rules={rules} setRules={setRules} approve={approve} onPlayer={setPeek} prepared={!!prepId && prepId === work.prepared} />}
-    {route === 'settings' && <Settings data={data} round={round} prefs={prefs} setPrefs={setPrefs} squad={work.working} workspaces={all} workspaceReady={storageStatus === 'ready'} onSync={merge} onImport={importSquad} update={updates} notify={notify} />}
+    {route === 'settings' && <Settings data={data} prefs={prefs} setPrefs={setPrefs} squad={work.working} workspaces={all} workspaceReady={storageStatus === 'ready'} onSync={merge} leave={leave} update={updates} notify={notify} />}
     {modalPlayer && <PlayerDialog data={data} p={modalPlayer} round={round?.id} close={() => setPeek(null)} />}
     {toast && <Toast message={toast.text} tone={toast.tone} onDismiss={() => setToast(null)} />}
   </Shell>;
