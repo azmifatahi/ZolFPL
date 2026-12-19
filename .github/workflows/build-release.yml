@@ -1,0 +1,185 @@
+name: ZolFPL · Build & release
+
+on:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+  JAVA_VERSION: '21'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+  BUILD_TOOLS: '35.0.0'
+
+jobs:
+  checks:
+    name: Verify & build Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+      - run: npm ci
+      - run: npm test
+      - run: npm run android:sync
+      - name: Install Android API 35 and build tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Compile debug APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/android-gradle.log"
+          build() { ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest :app:assembleDebugAndroidTest > "$log" 2>&1; }
+          if ! build; then
+            if grep -q 'Received status code 429' "$log"; then
+              echo 'Maven rate-limited this runner; waiting 60 seconds before one retry.'
+              sleep 60
+              if build; then tail -20 "$log"; exit 0; fi
+            fi
+            cat "$log"
+            details=$(tail -65 "$log" | cut -c1-260)
+            details=${details//%/%25}
+            details=${details//$'\n'/%0A}
+            details=${details//$'\r'/%0D}
+            echo "::error title=Android build failed::$details"
+            exit 1
+          fi
+          tail -20 "$log"
+      - name: Upload installable test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZolFPL-Android-debug
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            android/app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 21
+
+  release:
+    name: Publish signed APK
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && startsWith(github.ref, 'refs/tags/v')
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: android-release
+    concurrency:
+      group: zolfpl-signed-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      VITE_API_ORIGIN: ${{ vars.ZOLFPL_API_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Validate release tag and version
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$(git rev-parse "$GITHUB_REF^{commit}")" refs/remotes/origin/main
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' > "$RUNNER_TEMP/released-tags.txt"
+          node scripts/check-release.mjs "$RUNNER_TEMP/released-tags.txt"
+      - name: Pin the certificate and check continuity with the preceding release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_CERT: ${{ vars.ANDROID_CERT_SHA256 }}
+          PREVIOUS_TAG: ${{ steps.meta.outputs.previous_tag }}
+        run: |
+          set -euo pipefail
+          expected=$(printf '%s' "$EXPECTED_CERT" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo 'Set ANDROID_CERT_SHA256 in the release environment'; exit 1; }
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            gh release download "$PREVIOUS_TAG" --pattern 'zolfpl-update.json' --output "$RUNNER_TEMP/prior-zolfpl-update.json"
+            node scripts/check-release-continuity.mjs "$RUNNER_TEMP/prior-zolfpl-update.json" "$PREVIOUS_TAG" "$expected"
+          fi
+      - run: npm ci
+      - run: npm run android:sync
+      - name: Install Android API 35 and build tools
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Sign release with the persistent keystore
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing signing keystore}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing keystore password}"
+          : "${ANDROID_KEY_ALIAS:?Missing signing key alias}"
+          : "${ANDROID_KEY_PASSWORD:?Missing signing key password}"
+          umask 077
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/zolfpl-signing.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          unset ANDROID_KEYSTORE_BASE64
+          ./gradlew --no-daemon :app:assembleRelease
+      - name: Verify APK signature, identity and checksum
+        env:
+          EXPECTED_CERT: ${{ vars.ANDROID_CERT_SHA256 }}
+          APK_NAME: ${{ steps.meta.outputs.apk }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_CODE: ${{ steps.meta.outputs.code }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/$BUILD_TOOLS"
+          mkdir -p dist/release
+          apk="dist/release/$APK_NAME"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+          actual_cert=$("$sdk/apksigner" verify --verbose --print-certs "$apk" | awk -F': ' '/certificate SHA-256 digest:/ { print tolower($2) }')
+          expected=$(printf '%s' "$EXPECTED_CERT" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          [[ "$expected" =~ ^[0-9a-f]{64}$ && "$actual_cert" == "$expected" ]]
+          badging=$("$sdk/aapt2" dump badging "$apk")
+          grep -F "package: name='com.zolfpl.app' versionCode='$APP_CODE' versionName='$APP_VERSION'" <<< "$badging"
+          node scripts/make-update-manifest.mjs "$apk" dist/release/zolfpl-update.json "$expected"
+          (cd dist/release && sha256sum --check "$APK_NAME.sha256")
+      - name: Publish verified artifacts to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          APK_NAME: ${{ steps.meta.outputs.apk }}
+        run: |
+          gh release create "$RELEASE_TAG" "dist/release/$APK_NAME" "dist/release/$APK_NAME.sha256" dist/release/zolfpl-update.json \
+            --verify-tag --title "ZolFPL $RELEASE_TAG" --generate-notes --latest

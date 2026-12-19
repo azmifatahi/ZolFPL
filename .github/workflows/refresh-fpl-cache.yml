@@ -1,0 +1,60 @@
+name: FPL public snapshot
+on:
+  schedule:
+    - cron: '7,27,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the fallback (main only)
+        type: boolean
+        default: false
+  push:
+    branches: [main, 'arena/**']
+    paths: [server/sources.mjs, server/fpl-cache.mjs, scripts/publish-fpl-cache.mjs, .github/workflows/refresh-fpl-cache.yml]
+permissions:
+  contents: read
+concurrency:
+  group: fpl-public-snapshot-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  probe:
+    name: Verify official FPL feed (read-only)
+    if: github.ref != 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && !inputs.publish)
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify that the official snapshot can be captured
+        run: node scripts/publish-fpl-cache.mjs "$RUNNER_TEMP/fpl-public-snapshot.txt"
+  refresh:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.publish)
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read the official public feed and refresh the fallback
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          body="$RUNNER_TEMP/fpl-public-snapshot.txt"
+          node scripts/publish-fpl-cache.mjs "$body"
+          if gh release view fpl-public-cache --json isPrerelease,isDraft --jq '.isPrerelease and (.isDraft | not)' > "$RUNNER_TEMP/cache-public"; then
+            [[ "$(cat "$RUNNER_TEMP/cache-public")" == true ]]
+            gh release edit fpl-public-cache --notes-file "$body" --prerelease --latest=false
+          else
+            gh release create fpl-public-cache --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title 'Public FPL fallback snapshot (not an APK)' --notes-file "$body"
+          fi
